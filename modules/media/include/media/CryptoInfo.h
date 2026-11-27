@@ -89,6 +89,18 @@ public:
       numBytesOfEncryptedData[index] = size;
     }
   }
+  /**
+   * Increases the clear byte count of the first subsample, e.g. when codec configuration bytes were
+   * prepended to an encrypted buffer. Mirrors ExoPlayer's
+   * CryptoInfo.increaseClearDataFirstSubSampleBy.
+   */
+  void increaseClearDataFirstSubSampleBy(const int count) {
+    if (count <= 0 || numBytesOfClearData.empty()) {
+      return;
+    }
+    numBytesOfClearData[0] += count;
+  }
+
   [[nodiscard]] const std::vector<uint8_t>& keyData() const { return keyBuffer; }
   [[nodiscard]] const std::vector<uint8_t>& ivData() const { return ivBuffer; }
   [[nodiscard]] size_t subsampleCount() const { return numBytesOfClearData.size(); }
