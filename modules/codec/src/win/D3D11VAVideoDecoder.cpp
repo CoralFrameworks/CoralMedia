@@ -669,13 +669,14 @@ void D3D11VAVideoDecoder::queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer>
     const std::shared_ptr<CryptoInfo>& cryptoInfo) {
   decryptSecurePacket(inputBuffer, cryptoInfo);
   if (inputBuffer != nullptr && inputBuffer->array() != nullptr && mInputFormat != nullptr &&
-      mInputFormat->getMimeType() == MimeTypes::VIDEO_H264 &&
-      !mSecureConfigPrepended && inputBuffer->isKeyFrame()) {
+      mInputFormat->getMimeType() == MimeTypes::VIDEO_H264) {
     std::vector<uint8_t> combined;
-    for (const auto& csd : mInputFormat->csdList()) {
-      if (csd.size() > 1) {
-        combined.insert(combined.end(), {0, 0, 0, 1});
-        combined.insert(combined.end(), csd.begin() + 1, csd.end());
+    if (!mSecureConfigPrepended) {
+      for (const auto& csd : mInputFormat->csdList()) {
+        if (csd.size() > 1) {
+          combined.insert(combined.end(), {0, 0, 0, 1});
+          combined.insert(combined.end(), csd.begin() + 1, csd.end());
+        }
       }
     }
     const uint8_t* data = inputBuffer->array();
