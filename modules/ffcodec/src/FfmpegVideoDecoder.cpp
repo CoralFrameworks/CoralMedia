@@ -16,7 +16,37 @@
 
 #include <ffcodec/FfmpegVideoDecoder.h>
 
+#include <media/CryptoDecryptor.h>
+
 namespace coral {
+namespace {
+void decryptInputPacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
+    const std::shared_ptr<CryptoInfo>& cryptoInfo) {
+  if (inputBuffer == nullptr || cryptoInfo == nullptr || inputBuffer->array() == nullptr ||
+      cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_UNENCRYPTED) {
+    return;
+  }
+  const auto& key = cryptoInfo->keyData();
+  const auto& iv = cryptoInfo->ivData();
+  if (key.size() != 16 || iv.size() < 8) {
+    return;
+  }
+  std::vector<uint8_t> iv16(16, 0);
+  std::copy(iv.begin(), iv.end(), iv16.begin());
+  if (cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_AES_CTR) {
+    Aes128CbcDecryptor::ctrDecryptSubsamples(key, iv16, inputBuffer->array(),
+        inputBuffer->size(), cryptoInfo->clearDataSizes(), cryptoInfo->encryptedDataSizes());
+  } else if (cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_AES_CBC) {
+    const auto plaintext = Aes128CbcDecryptor::decrypt(key, iv16,
+        std::vector<uint8_t>(inputBuffer->array(), inputBuffer->array() + inputBuffer->size()));
+    if (plaintext.size() == inputBuffer->size()) {
+      std::copy(plaintext.begin(), plaintext.end(), inputBuffer->array());
+    }
+  }
+  inputBuffer->setCryptoInfo(nullptr);
+}
+} // namespace
+
 
 FfmpegVideoDecoder::FfmpegVideoDecoder() {
   decoder = std::make_unique<SimpleVideoDecoder>();
@@ -52,6 +82,12 @@ void FfmpegVideoDecoder::release() {
 
 std::shared_ptr<AVPacketBuffer> FfmpegVideoDecoder::dequeueInputBuffer() {
   return decoder->dequeueInputBuffer();
+}
+
+void FfmpegVideoDecoder::queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
+    const std::shared_ptr<CryptoInfo>& cryptoInfo) {
+  decryptInputPacket(inputBuffer, cryptoInfo);
+  decoder->queueInputBuffer(std::move(inputBuffer));
 }
 
 void FfmpegVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) {

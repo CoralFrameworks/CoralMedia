@@ -12,6 +12,7 @@ set(PUBLIC_HDRS
     include/media/ColorInfo.h
     include/media/Configuration.h
     include/media/CryptoInfo.h
+    include/media/CryptoDecryptor.h
     include/media/Definitions.h
     include/media/Format.h
     include/media/Metadata.h
@@ -33,6 +34,7 @@ set(PUBLIC_HDRS
 )
 
 set(SRCS
+    src/CryptoDecryptor.cpp
     src/Format.cpp
     src/FrameBuffer.cpp
     src/ostream.cpp
