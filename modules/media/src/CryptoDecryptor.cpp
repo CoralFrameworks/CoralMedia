@@ -163,24 +163,26 @@ void Aes128CbcDecryptor::ctrDecryptSubsamples(const std::vector<uint8_t>& key,
     counter[i] = i < static_cast<int>(iv.size()) ? iv[i] : 0;
   }
   size_t offset = 0;
+  uint8_t keyStream[16] = {};
+  size_t keyStreamOffset = 16;
   for (size_t i = 0; i < clearSizes.size() && i < encryptedSizes.size(); ++i) {
     offset += static_cast<size_t>(std::max(0, clearSizes[i]));
     size_t encrypted = static_cast<size_t>(std::max(0, encryptedSizes[i]));
     while (encrypted > 0 && offset < size) {
-      uint8_t keyStream[16];
-      std::copy(counter, counter + 16, keyStream);
-      encryptBlock(roundKey, keyStream);
-      const size_t blockSize = std::min<size_t>({16, encrypted, size - offset});
-      for (size_t j = 0; j < blockSize; ++j) {
-        data[offset + j] ^= keyStream[j];
-      }
-      offset += blockSize;
-      encrypted -= blockSize;
-      for (int j = 15; j >= 0; --j) {
-        if (++counter[j] != 0) {
-          break;
+      if (keyStreamOffset == 16) {
+        std::copy(counter, counter + 16, keyStream);
+        encryptBlock(roundKey, keyStream);
+        keyStreamOffset = 0;
+        for (int j = 15; j >= 0; --j) {
+          if (++counter[j] != 0) {
+            break;
+          }
         }
       }
+      data[offset] ^= keyStream[keyStreamOffset];
+      ++offset;
+      ++keyStreamOffset;
+      --encrypted;
     }
   }
 }
