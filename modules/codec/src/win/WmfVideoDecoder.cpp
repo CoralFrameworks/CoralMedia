@@ -62,6 +62,43 @@ bool isAnnexB(const std::vector<uint8_t>& data) {
  * are length-prefixed, but a Matroska track stores its codec private data with start codes. The
  * decoder otherwise accepts the input type and produces no frame at all.
  */
+std::vector<uint8_t> buildAvcCFromParameterSets(const std::vector<uint8_t>& data) {
+  std::vector<uint8_t> sps;
+  std::vector<uint8_t> pps;
+  size_t offset = 0;
+  while (offset + 1 < data.size()) {
+    const size_t length = data[offset];
+    offset += 1;
+    if (length == 0 || offset + length > data.size()) {
+      break;
+    }
+    const size_t nalType = data[offset] & 0x1F;
+    if (nalType == 7 && sps.empty()) {
+      sps.assign(data.begin() + offset, data.begin() + offset + length);
+    } else if (nalType == 8 && pps.empty()) {
+      pps.assign(data.begin() + offset, data.begin() + offset + length);
+    }
+    offset += length;
+  }
+  if (sps.size() < 4 || pps.empty()) {
+    return {};
+  }
+  std::vector<uint8_t> record;
+  record.push_back(1);
+  record.push_back(sps[1]);
+  record.push_back(sps[2]);
+  record.push_back(sps[3]);
+  record.push_back(0xFF);
+  record.push_back(0xE1);
+  record.push_back(static_cast<uint8_t>(sps.size() >> 8));
+  record.push_back(static_cast<uint8_t>(sps.size() & 0xFF));
+  record.insert(record.end(), sps.begin(), sps.end());
+  record.push_back(1);
+  record.push_back(static_cast<uint8_t>(pps.size() >> 8));
+  record.push_back(static_cast<uint8_t>(pps.size() & 0xFF));
+  record.insert(record.end(), pps.begin(), pps.end());
+  return record;
+}
 std::vector<uint8_t> normalizeH264SequenceHeader(const std::vector<uint8_t>& data) {
   const auto findStartCode = [&data](const size_t from) -> size_t {
     for (size_t i = from; i + 2 < data.size(); ++i) {
@@ -308,7 +345,8 @@ bool WmfVideoDecoder::createInputMediaType() {
   }
   if (!csd.empty()) {
     const auto sequenceHeader = mInputSubType == MFVideoFormat_H264
-                                ? normalizeH264SequenceHeader(csd)
+                                ? (isAnnexB(csd) ? normalizeH264SequenceHeader(csd)
+                                                 : buildAvcCFromParameterSets(csd))
                                 : csd;
     mPrependSequenceHeader = mInputSubType == MFVideoFormat_H264 && isAnnexB(csd);
     mSequenceHeaderPrepended = false;

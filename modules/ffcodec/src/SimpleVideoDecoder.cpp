@@ -169,25 +169,53 @@ void SimpleVideoDecoder::initDecoder(const std::shared_ptr<MediaFormat> &format)
   // handle extra data
   auto const &csdBuffers = format->csdList();
   if (!csdBuffers.empty()) {
-    // The CSD list holds one entry per parameter set (SPS and PPS for H.264). The decoder needs all
-    // of them in extradata; using only the first one made FLV fail with "Invalid data" because the
-    // PPS of its sequence header was dropped.
-    size_t size = 0;
-    for (const auto& buffer : csdBuffers) {
-      size += buffer.size();
+    // The MP4 extractor stores one length-prefixed parameter set per CSD entry for H.264. FFmpeg
+    // expects a complete AVCDecoderConfigurationRecord, not the bare SPS/PPS concatenation; the
+    // latter makes the first packet fail with AVERROR_INVALIDDATA.
+    std::vector<uint8_t> extradata;
+    const bool h264 = format->getMimeType() == MimeTypes::VIDEO_H264;
+    if (h264) {
+      std::vector<uint8_t> sps;
+      std::vector<uint8_t> pps;
+      for (const auto& buffer : csdBuffers) {
+        if (buffer.size() < 2) {
+          continue;
+        }
+        const size_t length = buffer[0];
+        if (length == 0 || length + 1 > buffer.size()) {
+          continue;
+        }
+        const size_t nalType = buffer[1] & 0x1F;
+        if (nalType == 7 && sps.empty()) {
+          sps.assign(buffer.begin() + 1, buffer.begin() + 1 + length);
+        } else if (nalType == 8 && pps.empty()) {
+          pps.assign(buffer.begin() + 1, buffer.begin() + 1 + length);
+        }
+      }
+      if (sps.size() >= 4 && !pps.empty()) {
+        extradata.insert(extradata.end(), {1, sps[1], sps[2], sps[3], 0xFF, 0xE1,
+          static_cast<uint8_t>(sps.size() >> 8), static_cast<uint8_t>(sps.size() & 0xFF)});
+        extradata.insert(extradata.end(), sps.begin(), sps.end());
+        extradata.push_back(1);
+        extradata.push_back(static_cast<uint8_t>(pps.size() >> 8));
+        extradata.push_back(static_cast<uint8_t>(pps.size() & 0xFF));
+        extradata.insert(extradata.end(), pps.begin(), pps.end());
+      }
     }
-    codecContext->extradata_size = static_cast<int>(size);
-    codecContext->extradata = (uint8_t *)av_malloc(size + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (extradata.empty()) {
+      for (const auto& buffer : csdBuffers) {
+        extradata.insert(extradata.end(), buffer.begin(), buffer.end());
+      }
+    }
+    codecContext->extradata_size = static_cast<int>(extradata.size());
+    codecContext->extradata = (uint8_t *)av_malloc(extradata.size() + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!codecContext->extradata) {
       releaseCodecContext(codecContext);
       codecContext = nullptr;
       return;
     }
-    size_t offset = 0;
-    for (const auto& buffer : csdBuffers) {
-      memcpy(codecContext->extradata + offset, buffer.data(), buffer.size());
-      offset += buffer.size();
-    }
+    memcpy(codecContext->extradata, extradata.data(), extradata.size());
+    memset(codecContext->extradata + extradata.size(), 0, AV_INPUT_BUFFER_PADDING_SIZE);
   }
 
   // open video decoder
