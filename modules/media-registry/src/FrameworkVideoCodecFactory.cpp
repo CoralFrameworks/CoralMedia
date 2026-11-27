@@ -48,6 +48,10 @@ bool FrameworkVideoCodecFactory::isSupportedCodec(VideoCodecType codecType, bool
 std::unique_ptr<VideoDecoder>
 FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType, const CodecManufacturer manufacturer) {
   std::unique_ptr<VideoDecoder> decoder = nullptr;
+  const bool forceSoftware = std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr;
+  if (forceSoftware && softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
+    return softwareFactory->createVideoDecoder(codecType, manufacturer);
+  }
   if (builtinFactory->isSupportedCodec(codecType, true)) {
     decoder = builtinFactory->createVideoDecoder(codecType, manufacturer);
   }
