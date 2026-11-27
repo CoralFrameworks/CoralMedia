@@ -92,6 +92,10 @@ public:
   [[nodiscard]] const std::vector<uint8_t>& keyData() const { return keyBuffer; }
   [[nodiscard]] const std::vector<uint8_t>& ivData() const { return ivBuffer; }
   [[nodiscard]] size_t subsampleCount() const { return numBytesOfClearData.size(); }
+  [[nodiscard]] const std::vector<int>& clearDataSizes() const { return numBytesOfClearData; }
+  [[nodiscard]] const std::vector<int>& encryptedDataSizes() const {
+    return numBytesOfEncryptedData;
+  }
 
   /**
    * Returns the 16 byte initialization vector.
