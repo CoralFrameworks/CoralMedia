@@ -54,6 +54,9 @@ public:
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) override;
 
+  void queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
+      const std::shared_ptr<CryptoInfo>& cryptoInfo) override;
+
   std::shared_ptr<AVSampleBuffer> dequeueOutputBuffer() override;
 
   void releaseOutputBuffer(const std::shared_ptr<AVSampleBuffer>& outputBuffer,
