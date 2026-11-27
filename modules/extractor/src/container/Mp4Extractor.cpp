@@ -1295,6 +1295,42 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
         parseStss(data, box.payloadOffset, box.payloadSize, track);
         break;
       }
+      case kSenc: {
+        // A non-fragmented movie keeps its per-sample CENC metadata in the sample table. The box
+        // mirrors the traf senc layout: version/flags, sample count, then IVs and subsample ranges.
+        if (box.payloadSize < 8) {
+          break;
+        }
+        int ivSize = 8;
+        if (!track.sampleDescriptions.empty() && track.sampleDescriptions[0].encrypted &&
+            track.sampleDescriptions[0].cencIvSize > 0) {
+          ivSize = track.sampleDescriptions[0].cencIvSize;
+        }
+        const uint32_t sampleCount = std::min<uint32_t>(loadUInt32(data, box.payloadOffset + 4), 100000);
+        uint64_t field = box.payloadOffset + 8;
+        track.sampleCryptos.clear();
+        track.sampleCryptos.resize(sampleCount);
+        for (uint32_t i = 0; i < sampleCount && field + ivSize + 2 <= end; ++i) {
+          auto crypto = std::make_shared<CryptoInfo>();
+          crypto->setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
+          std::vector<uint8_t> iv;
+          for (int j = 0; j < ivSize; ++j) {
+            iv.push_back(loadUInt8(data, field + static_cast<uint64_t>(j)));
+          }
+          crypto->setIv(std::move(iv));
+          field += static_cast<uint64_t>(ivSize);
+          const uint16_t subsampleCount = std::min<uint16_t>(loadUInt16(data, field), 1024);
+          field += 2;
+          crypto->setSubsampleCount(subsampleCount);
+          for (uint16_t j = 0; j < subsampleCount && field + 6 <= end; ++j) {
+            crypto->setClearDataSize(j, loadUInt16(data, field));
+            crypto->setEncryptedDataSize(j, static_cast<int>(loadUInt32(data, field + 2)));
+            field += 6;
+          }
+          track.sampleCryptos[i] = std::move(crypto);
+        }
+        break;
+      }
       default: {
         // The sample dependency, sample group, shadow, padding and sub sample boxes are skipped.
         break;
@@ -3567,6 +3603,7 @@ void AVMp4Extractor::setSampleIndex(Track& track, const uint64_t sampleIndex) {
 
 void AVMp4Extractor::updateCurrentSample(Track& track) {
   track.currentSampleValid = false;
+  track.currentCryptoInfo.reset();
   track.currentFromFragment = false;
 
   if (track.sampleTableValid && track.nextSampleIndex < track.sampleCount) {
@@ -3594,6 +3631,9 @@ void AVMp4Extractor::updateCurrentSample(Track& track) {
       flags |= static_cast<uint32_t>(AVSample::kFlagLastSample);
     }
     track.currentSampleFlags = flags;
+    if (track.nextSampleIndex < track.sampleCryptos.size()) {
+      track.currentCryptoInfo = track.sampleCryptos[track.nextSampleIndex];
+    }
     track.currentSampleValid = true;
     return;
   }

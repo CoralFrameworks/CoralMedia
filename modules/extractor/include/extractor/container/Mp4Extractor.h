@@ -373,6 +373,8 @@ private:
     uint64_t nextSampleIndex = 0;
     /** The samples of the movie fragments that were not delivered yet. */
     std::deque<FragmentSample> fragments;
+    /** Per-sample CENC metadata of a non-fragmented sample table. */
+    std::vector<std::shared_ptr<CryptoInfo>> sampleCryptos;
     /** The decode time of the next movie fragment of the track, in its timescale. */
     int64_t fragmentDecodeTime = 0;
     /** Whether the decode time of the next movie fragment is known. */
