@@ -18,6 +18,7 @@
 #define CORAL_EXTRACTOR_EXTRACTOR_H
 
 #include <extractor/ExtractorInput.h>
+#include <media/CryptoInfo.h>
 
 #include <media/BlockBuffer.h>
 #include <media/Buffer.h>
@@ -83,6 +84,9 @@ public:
   /** The payload of the sample. Never null for a non end of stream sample. */
   std::shared_ptr<AVBlockBuffer> data;
 
+  /** Per-sample DRM metadata, or null for a clear sample. */
+  std::shared_ptr<CryptoInfo> cryptoInfo;
+
   AVSample() noexcept
     : trackIndex(Definitions::kIndexUnset),
       timeUs(Definitions::kTimeUnset),
@@ -90,11 +94,13 @@ public:
   }
 
   AVSample(const int trackIndex, const int64_t timeUs, const uint32_t flags,
-           std::shared_ptr<AVBlockBuffer> data) noexcept
+           std::shared_ptr<AVBlockBuffer> data,
+           std::shared_ptr<CryptoInfo> cryptoInfo = nullptr) noexcept
     : trackIndex(trackIndex),
       timeUs(timeUs),
       flags(flags),
-      data(std::move(data)) {
+      data(std::move(data)),
+      cryptoInfo(std::move(cryptoInfo)) {
   }
 
   AVSample(const AVSample& other) = delete;
@@ -105,7 +111,8 @@ public:
     : trackIndex(other.trackIndex),
       timeUs(other.timeUs),
       flags(other.flags),
-      data(std::move(other.data)) {
+      data(std::move(other.data)),
+      cryptoInfo(std::move(other.cryptoInfo)) {
   }
 
   AVSample& operator=(AVSample&& other) noexcept {
@@ -114,6 +121,7 @@ public:
       timeUs = other.timeUs;
       flags = other.flags;
       data = std::move(other.data);
+      cryptoInfo = std::move(other.cryptoInfo);
     }
     return *this;
   }
