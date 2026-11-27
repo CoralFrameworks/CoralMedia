@@ -16,7 +16,7 @@
 #ifndef CORAL_MEDIA_CRYPTO_INFO_H
 #define CORAL_MEDIA_CRYPTO_INFO_H
 
-#include <cstdint>
+#include <cstdint>`n#include <utility>
 #include <vector>
 
 namespace coral {
@@ -64,6 +64,35 @@ private:
   std::vector<int> numBytesOfEncryptedData;
 
 public:
+  CryptoInfo() = default;
+
+  CryptoInfo(CryptoMode mode, std::vector<uint8_t> key, std::vector<uint8_t> iv)
+      : ivBuffer(std::move(iv)),
+        keyBuffer(std::move(key)),
+        cryptoMode(mode) {
+  }
+
+  void setMode(const CryptoMode mode) { cryptoMode = mode; }
+  void setKey(std::vector<uint8_t> key) { keyBuffer = std::move(key); }
+  void setIv(std::vector<uint8_t> iv) { ivBuffer = std::move(iv); }
+  void setSubsampleCount(const size_t count) {
+    numBytesOfClearData.assign(count, 0);
+    numBytesOfEncryptedData.assign(count, 0);
+  }
+  void setClearDataSize(const size_t index, const int size) {
+    if (index < numBytesOfClearData.size()) {
+      numBytesOfClearData[index] = size;
+    }
+  }
+  void setEncryptedDataSize(const size_t index, const int size) {
+    if (index < numBytesOfEncryptedData.size()) {
+      numBytesOfEncryptedData[index] = size;
+    }
+  }
+  [[nodiscard]] const std::vector<uint8_t>& keyData() const { return keyBuffer; }
+  [[nodiscard]] const std::vector<uint8_t>& ivData() const { return ivBuffer; }
+  [[nodiscard]] size_t subsampleCount() const { return numBytesOfClearData.size(); }
+
   /**
    * Returns the 16 byte initialization vector.
    */

@@ -23,7 +23,7 @@
 #include <media/Format.h>
 #include <media/Types.h>
 
-#include <memory>
+#include <memory>`n#include <utility>
 
 namespace coral {
 
@@ -179,6 +179,10 @@ public:
    */
   const std::shared_ptr<CryptoInfo>& cryptoInfo() const {
     return mCryptoInfo;
+  }
+
+  void setCryptoInfo(std::shared_ptr<CryptoInfo> cryptoInfo) {
+    mCryptoInfo = std::move(cryptoInfo);
   }
 
   /**
