@@ -1345,9 +1345,9 @@ void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const 
             : 0;
         if (tenc != 0 && tenc + 8 + 8 <= cursor + entrySize) {
           const uint64_t payload = tenc + 8;
-          description.cencIvSize = loadUInt8(data, payload + 6);
+          description.cencIvSize = loadUInt8(data, payload + 7);
           for (int i = 0; i < 16; ++i) {
-            description.cencKeyId.push_back(loadUInt8(data, payload + 7 + i));
+            description.cencKeyId.push_back(loadUInt8(data, payload + 8 + i));
           }
         }
       }
@@ -3455,8 +3455,10 @@ bool AVMp4Extractor::readSample(AVExtractorInput& input) {
     }
     buffer->position(0);
     buffer->limit(best->currentSampleSize);
-    buffer = toAnnexBIfNeeded(std::move(buffer), *best, best->currentDescriptionIndex,
-        (sampleFlags & AVSample::kFlagKeyFrame) != 0);
+    if (best->currentCryptoInfo == nullptr) {
+      buffer = toAnnexBIfNeeded(std::move(buffer), *best, best->currentDescriptionIndex,
+          (sampleFlags & AVSample::kFlagKeyFrame) != 0);
+    }
     const size_t descriptionIndex =
       best->currentDescriptionIndex > 0 ? best->currentDescriptionIndex - 1 : 0;
     if (descriptionIndex < best->sampleDescriptions.size() &&
