@@ -118,6 +118,13 @@ constexpr uint32_t kEnda = 0x656E6461; // "enda"
 
 /** The sample entry types that the extractor can describe. */
 constexpr uint32_t kMp4a = 0x6D703461; // "mp4a"
+constexpr uint32_t kEncv = 0x656E6376; // "encv"
+constexpr uint32_t kEnca = 0x656E6361; // "enca"
+constexpr uint32_t kSinf = 0x73696E66; // "sinf"
+constexpr uint32_t kFrma = 0x66726D61; // "frma"
+constexpr uint32_t kSchi = 0x73636869; // "schi"
+constexpr uint32_t kTenc = 0x74656E63; // "tenc"
+constexpr uint32_t kSenc = 0x73656E63; // "senc"
 constexpr uint32_t kAc3 = 0x61632D33;  // "ac-3"
 constexpr uint32_t kEc3 = 0x65632D33;  // "ec-3"
 constexpr uint32_t kAc4 = 0x61632D34;  // "ac-4"
@@ -344,6 +351,21 @@ std::string twoDigits(const int value) {
   return out;
 }
 
+uint64_t findChildBox(const AVDataBuffer& data, const uint64_t start, const uint64_t end,
+    const uint32_t type) {
+  uint64_t cursor = start;
+  while (cursor + 8 <= end) {
+    const uint64_t size = loadUInt32(data, cursor);
+    if (size < 8 || cursor + size > end) {
+      break;
+    }
+    if (loadUInt32(data, cursor + 4) == type) {
+      return cursor;
+    }
+    cursor += size;
+  }
+  return 0;
+}
 bool isAudioSampleEntry(const uint32_t type) {
   return type == kMp4a || type == kAc3 || type == kEc3 || type == kAc4 || type == kOpus ||
          type == kFlac || type == kAlac || type == kSowt || type == kTwos;
@@ -1302,20 +1324,46 @@ void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const 
     }
     SampleDescription description;
     if (isAudioSampleEntry(type) || isVideoSampleEntry(type) || isSubtitleSampleEntry(type) ||
-        isMetadataSampleEntry(type)) {
-      description.video = isVideoSampleEntry(type);
-      description.subtitle = isSubtitleSampleEntry(type);
-      description.metadata = isMetadataSampleEntry(type);
-      description.mimeType = description.subtitle ? mimeTypeForSubtitleSampleEntry(type)
+        isMetadataSampleEntry(type) || type == kEncv || type == kEnca) {
+      uint32_t formatType = type;
+      if (type == kEncv || type == kEnca) {
+        const uint64_t childStart = cursor + (type == kEncv ? 86 : 36);
+        const uint64_t sinf = findChildBox(data, childStart, cursor + entrySize, kSinf);
+        if (sinf != 0) {
+          const uint64_t frma = findChildBox(data, sinf + 8, sinf + loadUInt32(data, sinf), kFrma);
+          if (frma != 0 && frma + 12 <= cursor + entrySize) {
+            formatType = loadUInt32(data, frma + 8);
+          }
+        }
+        description.encrypted = true;
+        const uint64_t sinfBox = findChildBox(data, childStart, cursor + entrySize, kSinf);
+        const uint64_t schi = sinfBox != 0
+            ? findChildBox(data, sinfBox + 8, sinfBox + loadUInt32(data, sinfBox), kSchi)
+            : 0;
+        const uint64_t tenc = schi != 0
+            ? findChildBox(data, schi + 8, schi + loadUInt32(data, schi), kTenc)
+            : 0;
+        if (tenc != 0 && tenc + 8 + 8 <= cursor + entrySize) {
+          const uint64_t payload = tenc + 8;
+          description.cencIvSize = loadUInt8(data, payload + 6);
+          for (int i = 0; i < 16; ++i) {
+            description.cencKeyId.push_back(loadUInt8(data, payload + 7 + i));
+          }
+        }
+      }
+      description.video = isVideoSampleEntry(formatType);
+      description.subtitle = isSubtitleSampleEntry(formatType);
+      description.metadata = isMetadataSampleEntry(formatType);
+      description.mimeType = description.subtitle ? mimeTypeForSubtitleSampleEntry(formatType)
                             : description.metadata ? MimeTypes::APPLICATION_ID3
-                                                   : mimeTypeForSampleEntry(type);
-      description.codecs = fourCcToString(type);
-      if (type == kOpus) {
+                                                   : mimeTypeForSampleEntry(formatType);
+      description.codecs = fourCcToString(formatType);
+      if (formatType == kOpus) {
         description.codecs = "opus";
-      } else if (type == kFlac) {
+      } else if (formatType == kFlac) {
         description.codecs = "flac";
       }
-      parseSampleEntry(data, cursor, entrySize, description);
+      parseSampleEntry(data, cursor, entrySize, description, formatType);
     }
     // An unsupported sample entry is kept as a placeholder, so that the sample description indices
     // of the stsc and trun boxes stay aligned with the entries of the box.
@@ -1326,9 +1374,10 @@ void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const 
 }
 
 void AVMp4Extractor::parseSampleEntry(AVDataBuffer& data, const uint64_t offset,
-                                      const uint64_t size, SampleDescription& description) {
+                                      const uint64_t size, SampleDescription& description,
+                                      const uint32_t formatType) {
   const uint64_t end = offset + size;
-  const uint32_t type = loadUInt32(data, offset + 4);
+  const uint32_t type = formatType != 0 ? formatType : loadUInt32(data, offset + 4);
   if (description.metadata) {
     // An `id3 ` sample entry carries raw ID3 tags; it needs no configuration record.
     description.supported = true;
@@ -2656,7 +2705,51 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
   const int64_t editStart = editStartTicks(*track);
   const uint64_t inputLength = inputLength_ > 0 ? static_cast<uint64_t>(inputLength_) : 0;
 
+  int ivSize = 8;
+  if (descriptionIndex > 0 && descriptionIndex <= track->sampleDescriptions.size()) {
+    const auto& description = track->sampleDescriptions[descriptionIndex - 1];
+    if (description.encrypted && description.cencIvSize > 0) {
+      ivSize = description.cencIvSize;
+    }
+  }
+  std::vector<std::shared_ptr<CryptoInfo>> cencSamples;
   cursor = offset;
+  while (cursor + 8 <= end) {
+    const BoxHeader box = readBoxHeader(data, cursor, end);
+    if (!box.valid) {
+      break;
+    }
+    if (box.type == kSenc && box.payloadSize >= 8) {
+      const uint32_t sampleCount = loadUInt32(data, box.payloadOffset + 4);
+      uint64_t field = box.payloadOffset + 8;
+      for (uint32_t i = 0; i < sampleCount && field + ivSize + 2 <= end; ++i) {
+        auto crypto = std::make_shared<CryptoInfo>();
+        crypto->setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
+        std::vector<uint8_t> iv;
+        for (int j = 0; j < ivSize; ++j) {
+          iv.push_back(loadUInt8(data, field + static_cast<uint64_t>(j)));
+        }
+        crypto->setIv(std::move(iv));
+        field += static_cast<uint64_t>(ivSize);
+        const uint16_t subsampleCount = loadUInt16(data, field);
+        field += 2;
+        crypto->setSubsampleCount(subsampleCount);
+        for (uint16_t j = 0; j < subsampleCount && field + 6 <= end; ++j) {
+          crypto->setClearDataSize(j, loadUInt16(data, field));
+          crypto->setEncryptedDataSize(j, static_cast<int>(loadUInt32(data, field + 2)));
+          field += 6;
+        }
+        cencSamples.push_back(std::move(crypto));
+      }
+    }
+    if (box.nextOffset <= cursor) {
+      break;
+    }
+    cursor = box.nextOffset;
+  }
+
+  cursor = offset;
+  size_t fragmentSampleIndex = 0;
   while (cursor + 8 <= end) {
     const BoxHeader box = readBoxHeader(data, cursor, end);
     if (!box.valid) {
@@ -2736,6 +2829,10 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
             sample.flags = (sampleFlags & kSampleFlagIsNonSync) == 0
                              ? static_cast<uint32_t>(AVSample::kFlagKeyFrame)
                              : static_cast<uint32_t>(AVSample::kFlagNone);
+            if (fragmentSampleIndex < cencSamples.size()) {
+              sample.cryptoInfo = cencSamples[fragmentSampleIndex];
+            }
+            ++fragmentSampleIndex;
             // The samples that the edit list trims are skipped, their bytes still count.
             if (composedTicks >= editStart) {
               track->fragments.push_back(sample);
@@ -3402,7 +3499,8 @@ bool AVMp4Extractor::readSample(AVExtractorInput& input) {
       // A trimmed sample precedes the start of the presented media, which is the start of the
       // timeline: its timestamp is brought back to it, so that the queues and the renderers only see
       // the positions the media presents. It is discarded anyway.
-      AVSample sample(best->index, sampleTimeUs, sampleFlags, std::move(buffer));
+      AVSample sample(best->index, sampleTimeUs, sampleFlags, std::move(buffer),
+          best->currentCryptoInfo);
       best->output->sample(sample);
     }    advanceSample(*best);
     return true;
@@ -3505,6 +3603,7 @@ void AVMp4Extractor::updateCurrentSample(Track& track) {
     track.currentSampleTimeUs = sample.timeUs;
     track.currentSampleFlags = sample.flags;
     track.currentDescriptionIndex = sample.sampleDescriptionIndex;
+    track.currentCryptoInfo = sample.cryptoInfo;
     track.currentFromFragment = true;
     track.currentSampleValid = true;
   }

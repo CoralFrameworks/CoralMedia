@@ -22,6 +22,7 @@
 #include <extractor/ExtractorInput.h>
 
 #include <media/ColorInfo.h>
+#include <media/CryptoInfo.h>
 
 #include <cstdint>
 #include <deque>
@@ -226,6 +227,12 @@ private:
     bool captionEasyReader = false;
     /** Whether `clcp` marks the captions as authored for a wide aspect ratio. */
     bool captionWideAspect = false;
+    /** Whether the sample entry is CENC protected. */
+    bool encrypted = false;
+    /** The default per-sample IV size of the CENC protection. */
+    int cencIvSize = 8;
+    /** The default KID of the CENC protection. */
+    std::vector<uint8_t> cencKeyId;
     /**
      * The offset to add to the timing that a subtitle sample states in its own data, or
      * {@link MediaFormat::OFFSET_SAMPLE_RELATIVE} when that timing is relative to the sample.
@@ -287,6 +294,8 @@ private:
     uint32_t flags = static_cast<uint32_t>(AVSample::kFlagNone);
     /** The one based index of the sample description of the sample. */
     uint32_t sampleDescriptionIndex = 1;
+    /** The CENC metadata of the sample, or null when it is clear. */
+    std::shared_ptr<CryptoInfo> cryptoInfo;
   };
 
   /**
@@ -409,6 +418,8 @@ private:
     bool currentFromFragment = false;
     /** Whether the current sample fields describe a sample that can be delivered. */
     bool currentSampleValid = false;
+    /** The CENC metadata of the current sample. */
+    std::shared_ptr<CryptoInfo> currentCryptoInfo;
   };
 
   // ================================================================================================
@@ -536,7 +547,7 @@ private:
    * {@code AtomParsers.parseVideoSampleEntry}.
    */
   static void parseSampleEntry(AVDataBuffer& data, uint64_t offset, uint64_t size,
-                               SampleDescription& description);
+                               SampleDescription& description, uint32_t formatType = 0);
 
   /**
    * Parses the children of an audio sample entry, i.e. the {@code esds}, {@code dOps},
