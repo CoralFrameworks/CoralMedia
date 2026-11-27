@@ -24,6 +24,7 @@
 #include <media/MetadataEntries.h>
 
 #include <algorithm>
+#include <minilog/log.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1310,7 +1311,9 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
         uint64_t field = box.payloadOffset + 8;
         track.sampleCryptos.clear();
         track.sampleCryptos.resize(sampleCount);
-        for (uint32_t i = 0; i < sampleCount && field + ivSize + 2 <= end; ++i) {
+        const bool wholeSample = box.payloadSize == 8 + static_cast<uint64_t>(sampleCount) * ivSize;
+        for (uint32_t i = 0; i < sampleCount &&
+             field + ivSize + (wholeSample ? 0 : 2) <= end; ++i) {
           auto crypto = std::make_shared<CryptoInfo>();
           crypto->setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
           std::vector<uint8_t> iv;
@@ -1319,8 +1322,11 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
           }
           crypto->setIv(std::move(iv));
           field += static_cast<uint64_t>(ivSize);
-          const uint16_t subsampleCount = std::min<uint16_t>(loadUInt16(data, field), 1024);
-          field += 2;
+          uint16_t subsampleCount = 0;
+          if (!wholeSample) {
+            subsampleCount = std::min<uint16_t>(loadUInt16(data, field), 1024);
+            field += 2;
+          }
           crypto->setSubsampleCount(subsampleCount);
           for (uint16_t j = 0; j < subsampleCount && field + 6 <= end; ++j) {
             crypto->setClearDataSize(j, loadUInt16(data, field));
