@@ -184,13 +184,17 @@ FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType, c
   if (forceSoftware && softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
     return softwareFactory->createVideoDecoder(codecType, manufacturer);
   }
-  if (codecType == VideoCodecType::kVideoCodecTypeH264 && softwareFactory &&
+  if (!std::getenv("CORAL_FORCE_WMF_VIDEO") &&
+      codecType == VideoCodecType::kVideoCodecTypeH264 && softwareFactory &&
       softwareFactory->isSupportedCodec(codecType, true)) {
     return softwareFactory->createVideoDecoder(codecType, manufacturer);
   }
   std::unique_ptr<VideoDecoder> primary = nullptr;
   if (builtinFactory->isSupportedCodec(codecType, true)) {
     primary = builtinFactory->createVideoDecoder(codecType, manufacturer);
+  }
+  if (std::getenv("CORAL_FORCE_WMF_VIDEO") && primary != nullptr) {
+    return primary;
   }
   std::unique_ptr<VideoDecoder> secondary = nullptr;
   if (softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
