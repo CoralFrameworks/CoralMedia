@@ -90,6 +90,18 @@ public:
   virtual void queueInputBuffer(std::shared_ptr<InputBuffer> inputBuffer) = 0;
 
   /**
+   * Queues an encrypted input buffer together with its CENC metadata. Platform decoders that support
+   * protected input decapsulate the sample internally, matching MediaCodec.queueSecureInputBuffer.
+   * The default implementation is for decoders that do not expose protected input: it forwards the
+   * buffer unchanged, so a caller must not use it for an encrypted sample.
+   */
+  virtual void queueSecureInputBuffer(std::shared_ptr<InputBuffer> inputBuffer,
+      const std::shared_ptr<CryptoInfo>& cryptoInfo) {
+    (void)cryptoInfo;
+    queueInputBuffer(std::move(inputBuffer));
+  }
+
+  /**
    * Dequeues the next output buffer from the AVMediaCodec
    *
    * @return The output buffer, or null if an output buffer isn't available.
