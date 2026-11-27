@@ -95,6 +95,9 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) override;
 
+  void queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
+      const std::shared_ptr<CryptoInfo>& cryptoInfo) override;
+
   std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override;
 
   void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, bool render) override;
@@ -247,6 +250,7 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
   // ------------------------------------------------------------------------------------------------
   std::shared_ptr<MediaFormat> mInputFormat;
   std::shared_ptr<MediaFormat> mOutputFormat;
+  bool mSecureConfigPrepended = false;
   std::shared_ptr<VideoSurface> mHardwareSurface;
 
   /** The fallback decoder, or null when this instance really decodes through D3D11VA. */

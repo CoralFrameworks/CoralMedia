@@ -22,6 +22,7 @@
 #include "WmfMediaUtils.h"
 #include "WmfVideoDecoder.h"
 
+#include <media/CryptoDecryptor.h>
 #include <media/Utilities.h>
 #include <minilog/log.h>
 
@@ -636,6 +637,76 @@ std::shared_ptr<AVPacketBuffer> D3D11VAVideoDecoder::dequeueInputBuffer() {
   return mInputBuffer;
 }
 
+namespace {
+void decryptSecurePacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
+    const std::shared_ptr<CryptoInfo>& cryptoInfo) {
+  if (inputBuffer == nullptr || cryptoInfo == nullptr || inputBuffer->array() == nullptr ||
+      cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_UNENCRYPTED) {
+    return;
+  }
+  const auto& key = cryptoInfo->keyData();
+  const auto& iv = cryptoInfo->ivData();
+  if (key.size() != 16 || iv.size() < 8) {
+    return;
+  }
+  std::vector<uint8_t> iv16(16, 0);
+  std::copy(iv.begin(), iv.end(), iv16.begin());
+  if (cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_AES_CTR) {
+    Aes128CbcDecryptor::ctrDecryptSubsamples(key, iv16, inputBuffer->array(),
+        inputBuffer->size(), cryptoInfo->clearDataSizes(), cryptoInfo->encryptedDataSizes());
+  } else if (cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_AES_CBC) {
+    const auto plaintext = Aes128CbcDecryptor::decrypt(key, iv16,
+        std::vector<uint8_t>(inputBuffer->array(), inputBuffer->array() + inputBuffer->size()));
+    if (plaintext.size() == inputBuffer->size()) {
+      std::copy(plaintext.begin(), plaintext.end(), inputBuffer->array());
+    }
+  }
+  inputBuffer->setCryptoInfo(nullptr);
+}
+} // namespace
+
+void D3D11VAVideoDecoder::queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
+    const std::shared_ptr<CryptoInfo>& cryptoInfo) {
+  decryptSecurePacket(inputBuffer, cryptoInfo);
+  if (inputBuffer != nullptr && inputBuffer->array() != nullptr && mInputFormat != nullptr &&
+      mInputFormat->getMimeType() == MimeTypes::VIDEO_H264 &&
+      !mSecureConfigPrepended && inputBuffer->isKeyFrame()) {
+    std::vector<uint8_t> combined;
+    for (const auto& csd : mInputFormat->csdList()) {
+      if (csd.size() > 1) {
+        combined.insert(combined.end(), {0, 0, 0, 1});
+        combined.insert(combined.end(), csd.begin() + 1, csd.end());
+      }
+    }
+    const uint8_t* data = inputBuffer->array();
+    const size_t size = inputBuffer->size();
+    size_t offset = 0;
+    bool valid = true;
+    while (offset + 4 <= size) {
+      const uint32_t nalSize = (static_cast<uint32_t>(data[offset]) << 24) |
+                               (static_cast<uint32_t>(data[offset + 1]) << 16) |
+                               (static_cast<uint32_t>(data[offset + 2]) << 8) |
+                               static_cast<uint32_t>(data[offset + 3]);
+      offset += 4;
+      if (nalSize == 0 || offset + nalSize > size) {
+        valid = false;
+        break;
+      }
+      combined.insert(combined.end(), {0, 0, 0, 1});
+      combined.insert(combined.end(), data + offset, data + offset + nalSize);
+      offset += nalSize;
+    }
+    if (valid && offset == size && !combined.empty()) {
+      inputBuffer->ensureSpaceForWrite(combined.size());
+      auto* target = inputBuffer->data();
+      target->position(0);
+      target->put(combined.data(), combined.size());
+      target->flip();
+      mSecureConfigPrepended = true;
+    }
+  }
+  queueInputBuffer(std::move(inputBuffer));
+}
 void D3D11VAVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) {
   if (mFallback) {
     mFallback->queueInputBuffer(std::move(inputBuffer));
