@@ -35,6 +35,7 @@ class NativeCryptoConfig : public CryptoConfig {
 public:
   [[nodiscard]] virtual void* nativeModule() const = 0;
   [[nodiscard]] virtual void* nativeSession() const = 0;
+  [[nodiscard]] virtual void* nativeTrustedInput() const { return nullptr; }
 };
 
 } // namespace coral
