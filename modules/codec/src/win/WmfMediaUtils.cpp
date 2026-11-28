@@ -16,6 +16,10 @@
 
 #include "WmfMediaUtils.h"
 
+#include <cstring>
+
+#define RETURN_IF_FAILED(expr) do { HRESULT hr_ = (expr); if (FAILED(hr_)) return hr_; } while (0)
+
 #include <media/Buffer.h>
 #include <media/Utilities.h>
 #include <minilog/log.h>
@@ -567,6 +571,53 @@ WmfMediaUtils::createSample(const uint8_t* data, const size_t size, const int64_
   return sample;
 }
 
+HRESULT WmfMediaUtils::applyCryptoInfo(IMFSample* sample, const CryptoInfo& cryptoInfo) {
+  if (sample == nullptr) {
+    return E_POINTER;
+  }
+  const auto mode = cryptoInfo.mode();
+  if (mode == CryptoMode::CRYPTO_MODE_UNENCRYPTED) {
+    return S_OK;
+  }
+  const UINT32 scheme = mode == CryptoMode::CRYPTO_MODE_AES_CBC
+      ? MF_SAMPLE_ENCRYPTION_PROTECTION_SCHEME_AES_CBC
+      : MF_SAMPLE_ENCRYPTION_PROTECTION_SCHEME_AES_CTR;
+  RETURN_IF_FAILED(sample->SetUINT32(
+      MFSampleExtension_Encryption_ProtectionScheme, scheme));
+
+  const auto& keyId = cryptoInfo.keyIdData();
+  if (keyId.size() == sizeof(GUID)) {
+    GUID guid{};
+    guid.Data1 = (static_cast<uint32_t>(keyId[0]) << 24) |
+        (static_cast<uint32_t>(keyId[1]) << 16) |
+        (static_cast<uint32_t>(keyId[2]) << 8) | keyId[3];
+    guid.Data2 = static_cast<uint16_t>((keyId[4] << 8) | keyId[5]);
+    guid.Data3 = static_cast<uint16_t>((keyId[6] << 8) | keyId[7]);
+    std::memcpy(guid.Data4, keyId.data() + 8, 8);
+    RETURN_IF_FAILED(sample->SetGUID(MFSampleExtension_Content_KeyID, guid));
+  }
+
+  const auto& iv = cryptoInfo.ivData();
+  if (!iv.empty()) {
+    RETURN_IF_FAILED(sample->SetBlob(MFSampleExtension_Encryption_SampleID,
+        iv.data(), static_cast<UINT32>(iv.size())));
+  }
+
+  const auto& clearSizes = cryptoInfo.clearDataSizes();
+  const auto& encryptedSizes = cryptoInfo.encryptedDataSizes();
+  if (clearSizes.size() == encryptedSizes.size() && !clearSizes.empty()) {
+    std::vector<uint32_t> mapping;
+    mapping.reserve(clearSizes.size() * 2);
+    for (size_t i = 0; i < clearSizes.size(); ++i) {
+      mapping.push_back(static_cast<uint32_t>(clearSizes[i]));
+      mapping.push_back(static_cast<uint32_t>(encryptedSizes[i]));
+    }
+    RETURN_IF_FAILED(sample->SetBlob(MFSampleExtension_Encryption_SubSample_Mapping,
+        reinterpret_cast<const uint8_t*>(mapping.data()),
+        static_cast<UINT32>(mapping.size() * sizeof(uint32_t))));
+  }
+  return S_OK;
+}
 void WmfMediaUtils::fillAudioMediaType(IMFMediaType* mediaType,
   const std::shared_ptr<MediaFormat>& format,
   const GUID& subType) {

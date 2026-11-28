@@ -20,6 +20,7 @@
 #include <codec/CodecTypes.h>
 #include <codec/Error.h>
 
+#include <media/CryptoInfo.h>
 #include <media/Format.h>
 #include <media/Types.h>
 
@@ -160,6 +161,9 @@ public:
     size_t size,
     int64_t timeUs,
     uint32_t flags = 0);
+
+  /** Applies the CENC metadata to a Media Foundation sample. */
+  static HRESULT applyCryptoInfo(IMFSample* sample, const CryptoInfo& cryptoInfo);
 
   /**
    * Sets the coral mime type, csd and the shared properties of the media type.

@@ -1050,6 +1050,51 @@ TEST(WmfVideoCodec, FactorySupportsH264) {
     CodecManufacturer::kHardware, nullptr), nullptr);
 }
 
+TEST(WmfVideoCodec, AppliesCencAttributesToASample) {
+  CryptoInfo crypto;
+  crypto.setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
+  std::vector<uint8_t> keyId(16);
+  for (int i = 0; i < 16; ++i) {
+    keyId[i] = static_cast<uint8_t>(i);
+  }
+  crypto.setKeyId(keyId);
+  crypto.setIv({1, 2, 3, 4, 5, 6, 7, 8});
+  crypto.setSubsampleCount(1);
+  crypto.setClearDataSize(0, 4);
+  crypto.setEncryptedDataSize(0, 8);
+
+  const uint8_t data[] = {0, 1, 2, 3};
+  auto sample = WmfMediaUtils::createSample(data, sizeof(data), 0,
+      AVBuffer::kKeyFrame);
+  ASSERT_NE(sample, nullptr);
+  ASSERT_HRESULT_SUCCEEDED(WmfMediaUtils::applyCryptoInfo(sample.Get(), crypto));
+
+  UINT32 scheme = 0;
+  ASSERT_HRESULT_SUCCEEDED(sample->GetUINT32(
+      MFSampleExtension_Encryption_ProtectionScheme, &scheme));
+  EXPECT_EQ(scheme, MF_SAMPLE_ENCRYPTION_PROTECTION_SCHEME_AES_CTR);
+
+  GUID guid{};
+  ASSERT_HRESULT_SUCCEEDED(sample->GetGUID(MFSampleExtension_Content_KeyID, &guid));
+  EXPECT_EQ(guid.Data1, 0x00010203u);
+  EXPECT_EQ(guid.Data2, 0x0405u);
+  EXPECT_EQ(guid.Data3, 0x0607u);
+
+  BYTE iv[16] = {};
+  UINT32 ivSize = 0;
+  ASSERT_HRESULT_SUCCEEDED(sample->GetBlob(
+      MFSampleExtension_Encryption_SampleID, iv, sizeof(iv), &ivSize));
+  EXPECT_EQ(ivSize, 8u);
+  EXPECT_EQ(iv[0], 1);
+  EXPECT_EQ(iv[7], 8);
+
+  BYTE mapping[16] = {};
+  UINT32 mappingSize = 0;
+  ASSERT_HRESULT_SUCCEEDED(sample->GetBlob(
+      MFSampleExtension_Encryption_SubSample_Mapping, mapping, sizeof(mapping),
+      &mappingSize));
+  EXPECT_EQ(mappingSize, 8u);
+}
 TEST(WmfVideoCodec, RejectUnsupportedCodec) {
   auto factory = CreateBuiltinVideoCodecFactory();
   EXPECT_FALSE(factory->isSupportedCodec(VideoCodecType::kVideoCodecTypeVP8, true));
