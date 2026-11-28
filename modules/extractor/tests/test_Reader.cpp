@@ -457,6 +457,227 @@ TEST(AVReaderTest, DetectsAndExtractsANativeFlacStream) {
 // MP4
 // ==================================================================================================
 
+namespace {
+
+std::vector<uint8_t> buildFragmentedCencSeigMp4() {
+  using namespace coral::test;
+  const auto makeBox = [](const char* type, const std::vector<uint8_t>& content) {
+    std::vector<uint8_t> box;
+    putUnsignedInt(box, static_cast<uint32_t>(8 + content.size()));
+    putFourCc(box, type);
+    box.insert(box.end(), content.begin(), content.end());
+    return box;
+  };
+  const auto base = buildMp4(2);
+  const std::vector<uint8_t> stsdType = {'s', 't', 's', 'd'};
+  size_t stsdAt = 0;
+  for (size_t i = 4; i + 4 <= base.size(); ++i) {
+    if (std::equal(stsdType.begin(), stsdType.end(), base.begin() + static_cast<std::ptrdiff_t>(i))) {
+      stsdAt = i - 4;
+      break;
+    }
+  }
+  const size_t stsdSize = (static_cast<size_t>(base[stsdAt]) << 24) |
+      (static_cast<size_t>(base[stsdAt + 1]) << 16) |
+      (static_cast<size_t>(base[stsdAt + 2]) << 8) | base[stsdAt + 3];
+  const std::vector<uint8_t> stsd(base.begin() + static_cast<std::ptrdiff_t>(stsdAt),
+      base.begin() + static_cast<std::ptrdiff_t>(stsdAt + stsdSize));
+
+  std::vector<uint8_t> stbl;
+  for (const auto& box : {makeBox("stsd", std::vector<uint8_t>(stsd.begin() + 8, stsd.end())),
+           makeBox("stts", {0, 0, 0, 0, 0, 0, 0, 0}),
+           makeBox("stsc", {0, 0, 0, 0, 0, 0, 0, 0}),
+           makeBox("stsz", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
+           makeBox("stco", {0, 0, 0, 0, 0, 0, 0, 0})}) {
+    stbl.insert(stbl.end(), box.begin(), box.end());
+  }
+
+  std::vector<uint8_t> mvhd;
+  putUnsignedInt(mvhd, 0);
+  putUnsignedInt(mvhd, 0);
+  putUnsignedInt(mvhd, 0);
+  putUnsignedInt(mvhd, 1000);
+  putUnsignedInt(mvhd, 2000);
+  putUnsignedInt(mvhd, 0x00010000);
+  putUnsignedShort(mvhd, 0x0100);
+  putUnsignedShort(mvhd, 0);
+  putUnsignedInt(mvhd, 0);
+  putUnsignedInt(mvhd, 0);
+  for (const uint32_t value : {0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u}) {
+    putUnsignedInt(mvhd, value);
+  }
+  for (int i = 0; i < 6; ++i) putUnsignedInt(mvhd, 0);
+  putUnsignedInt(mvhd, 2);
+
+  std::vector<uint8_t> tkhd;
+  putUnsignedInt(tkhd, 3);
+  putUnsignedInt(tkhd, 0);
+  putUnsignedInt(tkhd, 0);
+  putUnsignedInt(tkhd, 1);
+  putUnsignedInt(tkhd, 0);
+  putUnsignedInt(tkhd, 2000);
+  putUnsignedInt(tkhd, 0);
+  putUnsignedInt(tkhd, 0);
+  putUnsignedShort(tkhd, 0);
+  putUnsignedShort(tkhd, 0);
+  putUnsignedShort(tkhd, 0x0100);
+  putUnsignedShort(tkhd, 0);
+  for (const uint32_t value : {0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u}) {
+    putUnsignedInt(tkhd, value);
+  }
+  putUnsignedInt(tkhd, 0);
+  putUnsignedInt(tkhd, 0);
+
+  std::vector<uint8_t> mdhd;
+  putUnsignedInt(mdhd, 0);
+  putUnsignedInt(mdhd, 0);
+  putUnsignedInt(mdhd, 0);
+  putUnsignedInt(mdhd, 1000);
+  putUnsignedInt(mdhd, 2000);
+  putUnsignedShort(mdhd, 0x55C4);
+  putUnsignedShort(mdhd, 0);
+
+  std::vector<uint8_t> hdlr;
+  putUnsignedInt(hdlr, 0);
+  putUnsignedInt(hdlr, 0);
+  putFourCc(hdlr, "soun");
+  for (int i = 0; i < 3; ++i) putUnsignedInt(hdlr, 0);
+  const char* name = "SoundHandler";
+  hdlr.insert(hdlr.end(), name, name + 13);
+
+  std::vector<uint8_t> smhd;
+  putUnsignedInt(smhd, 0);
+  putUnsignedShort(smhd, 0);
+  putUnsignedShort(smhd, 0);
+  std::vector<uint8_t> url;
+  putUnsignedInt(url, 1);
+  std::vector<uint8_t> dref;
+  putUnsignedInt(dref, 0);
+  putUnsignedInt(dref, 1);
+  const auto urlBox = makeBox("url ", url);
+  dref.insert(dref.end(), urlBox.begin(), urlBox.end());
+  const auto dinf = makeBox("dinf", makeBox("dref", dref));
+
+  std::vector<uint8_t> minf;
+  const auto smhdBox = makeBox("smhd", smhd);
+  minf.insert(minf.end(), smhdBox.begin(), smhdBox.end());
+  minf.insert(minf.end(), dinf.begin(), dinf.end());
+  const auto stblBox = makeBox("stbl", stbl);
+  minf.insert(minf.end(), stblBox.begin(), stblBox.end());
+
+  std::vector<uint8_t> mdia;
+  for (const auto& box : {makeBox("mdhd", mdhd), makeBox("hdlr", hdlr), makeBox("minf", minf)}) {
+    mdia.insert(mdia.end(), box.begin(), box.end());
+  }
+  std::vector<uint8_t> trak;
+  for (const auto& box : {makeBox("tkhd", tkhd), makeBox("mdia", mdia)}) {
+    trak.insert(trak.end(), box.begin(), box.end());
+  }
+  std::vector<uint8_t> trex;
+  putUnsignedInt(trex, 0);
+  putUnsignedInt(trex, 1);
+  putUnsignedInt(trex, 1);
+  putUnsignedInt(trex, 1000);
+  putUnsignedInt(trex, 4);
+  putUnsignedInt(trex, 0);
+  std::vector<uint8_t> mvex;
+  const auto trexBox = makeBox("trex", trex);
+  mvex.insert(mvex.end(), trexBox.begin(), trexBox.end());
+
+  std::vector<uint8_t> moov;
+  for (const auto& box : {makeBox("mvhd", mvhd), makeBox("trak", trak), makeBox("mvex", mvex)}) {
+    moov.insert(moov.end(), box.begin(), box.end());
+  }
+
+  const std::vector<uint8_t> kidA(16, 0xA1);
+  const std::vector<uint8_t> kidB(16, 0xB2);
+  std::vector<uint8_t> senc;
+  putUnsignedInt(senc, 0);
+  putUnsignedInt(senc, 2);
+  for (int i = 0; i < 2; ++i) {
+    for (int j = 0; j < 8; ++j) senc.push_back(static_cast<uint8_t>(i * 8 + j));
+    senc.push_back(0);
+    senc.push_back(0);
+  }
+  std::vector<uint8_t> sgpd;
+  putUnsignedInt(sgpd, 0x01000000);
+  putFourCc(sgpd, "seig");
+  putUnsignedInt(sgpd, 20);
+  putUnsignedInt(sgpd, 2);
+  for (const auto& kid : {kidA, kidB}) {
+    sgpd.push_back(0); sgpd.push_back(0); sgpd.push_back(1); sgpd.push_back(8);
+    sgpd.insert(sgpd.end(), kid.begin(), kid.end());
+  }
+  std::vector<uint8_t> sbgp;
+  putUnsignedInt(sbgp, 0);
+  putFourCc(sbgp, "seig");
+  putUnsignedInt(sbgp, 2);
+  putUnsignedInt(sbgp, 1); putUnsignedInt(sbgp, 1);
+  putUnsignedInt(sbgp, 1); putUnsignedInt(sbgp, 2);
+
+  std::vector<uint8_t> mfhd;
+  putUnsignedInt(mfhd, 0);
+  putUnsignedInt(mfhd, 1);
+  std::vector<uint8_t> tfhd;
+  putUnsignedInt(tfhd, 0x020000);
+  putUnsignedInt(tfhd, 1);
+  std::vector<uint8_t> tfdt;
+  putUnsignedInt(tfdt, 0x01000000);
+  putUnsignedInt(tfdt, 0);
+  putUnsignedInt(tfdt, 0);
+  std::vector<uint8_t> trun;
+  putUnsignedInt(trun, 0x000001);
+  putUnsignedInt(trun, 2);
+  putUnsignedInt(trun, 0); // patched data offset
+
+  std::vector<uint8_t> traf;
+  for (const auto& box : {makeBox("tfhd", tfhd), makeBox("tfdt", tfdt), makeBox("trun", trun),
+           makeBox("senc", senc), makeBox("sgpd", sgpd), makeBox("sbgp", sbgp)}) {
+    traf.insert(traf.end(), box.begin(), box.end());
+  }
+  std::vector<uint8_t> moof;
+  for (const auto& box : {makeBox("mfhd", mfhd), makeBox("traf", traf)}) {
+    moof.insert(moof.end(), box.begin(), box.end());
+  }
+  const std::vector<uint8_t> mdatPayload = {1, 2, 3, 4, 5, 6, 7, 8};
+  const auto mdat = makeBox("mdat", mdatPayload);
+
+  std::vector<uint8_t> ftypPayload;
+  putFourCc(ftypPayload, "isom");
+  putUnsignedInt(ftypPayload, 0x200);
+  putFourCc(ftypPayload, "isom");
+  putFourCc(ftypPayload, "iso2");
+
+  std::vector<uint8_t> file;
+  for (const auto& box : {makeBox("ftyp", ftypPayload), makeBox("moov", moov),
+           makeBox("moof", moof), mdat}) {
+    file.insert(file.end(), box.begin(), box.end());
+  }
+  const auto findType = [&file](const char* type) {
+    const std::vector<uint8_t> needle(type, type + 4);
+    for (size_t i = 4; i + 4 <= file.size(); ++i) {
+      if (std::equal(needle.begin(), needle.end(), file.begin() + static_cast<std::ptrdiff_t>(i))) {
+        return i;
+      }
+    }
+    return file.size();
+  };
+  const size_t moofType = findType("moof");
+  const size_t trunType = findType("trun");
+  const size_t mdatType = findType("mdat");
+  if (moofType < file.size() && trunType < file.size() && mdatType < file.size() &&
+      trunType + 16 <= file.size()) {
+    const uint32_t dataOffset = static_cast<uint32_t>(mdatType + 4 -
+        (moofType - 4));
+    file[trunType + 12] = static_cast<uint8_t>((dataOffset >> 24) & 0xFF);
+    file[trunType + 13] = static_cast<uint8_t>((dataOffset >> 16) & 0xFF);
+    file[trunType + 14] = static_cast<uint8_t>((dataOffset >> 8) & 0xFF);
+    file[trunType + 15] = static_cast<uint8_t>(dataOffset & 0xFF);
+  }
+  return file;
+}
+
+} // namespace
 TEST(AVReaderTest, DetectsAndExtractsAnMp4File) {
   const int sampleCount = 12;
   auto media = coral::test::buildMp4(sampleCount);
@@ -507,6 +728,20 @@ TEST(AVReaderTest, AssignsSeigSampleGroupKidsToSamples) {
   harness.registerConsumer(0);
   ASSERT_TRUE(harness.prepare());
   ASSERT_EQ(AVReader::kResultEndOfInput, harness.readToEnd());
+  const auto& samples = harness.samples(0);
+  ASSERT_EQ(samples.size(), 2U);
+  ASSERT_NE(samples[0].cryptoInfo, nullptr);
+  ASSERT_NE(samples[1].cryptoInfo, nullptr);
+  EXPECT_EQ(samples[0].cryptoInfo->keyIdData(), std::vector<uint8_t>(16, 0xA1));
+  EXPECT_EQ(samples[1].cryptoInfo->keyIdData(), std::vector<uint8_t>(16, 0xB2));
+}
+TEST(AVReaderTest, AssignsFragmentedSeigSampleGroupsToSamples) {
+  auto media = buildFragmentedCencSeigMp4();
+  ReaderHarness harness(std::move(media), FileTypes::MP4);
+  harness.registerConsumer(0);
+  ASSERT_TRUE(harness.prepare());
+  const int result = harness.readToEnd();
+  ASSERT_EQ(AVReader::kResultEndOfInput, result);
   const auto& samples = harness.samples(0);
   ASSERT_EQ(samples.size(), 2U);
   ASSERT_NE(samples[0].cryptoInfo, nullptr);
