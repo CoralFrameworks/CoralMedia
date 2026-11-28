@@ -310,7 +310,12 @@ void Aes128CbcDecryptor::cbcPatternDecryptSubsamples(const std::vector<uint8_t>&
     const std::vector<uint8_t>& iv, uint8_t* data, const size_t size,
     const std::vector<int>& clearSizes, const std::vector<int>& encryptedSizes,
     const int cryptBlocks, const int skipBlocks) {
-  if (data == nullptr || clearSizes.size() != encryptedSizes.size()) {
+  if (key.size() < 16 || data == nullptr || size < 16 || cryptBlocks <= 0 ||
+      clearSizes.size() != encryptedSizes.size()) {
+    return;
+  }
+  const int period = cryptBlocks + skipBlocks;
+  if (period <= 0) {
     return;
   }
   size_t offset = 0;
