@@ -1749,7 +1749,92 @@ inline std::vector<uint8_t> buildAviVideoAndAudio(const char* compression, const
   return buildAviFile(hdrlBody, moviBody);
 }
 
-} // namespace test
+
+/**
+ * Adds CENC seig sample groups to an MP4 built by buildMp4(): sample 0 gets KID A, sample 1 KID B.
+ */
+inline std::vector<uint8_t> withSeigSampleGroups(std::vector<uint8_t> file) {
+  const auto read32 = [&file](const size_t at) {
+    return (static_cast<uint32_t>(file[at]) << 24) |
+           (static_cast<uint32_t>(file[at + 1]) << 16) |
+           (static_cast<uint32_t>(file[at + 2]) << 8) |
+           static_cast<uint32_t>(file[at + 3]);
+  };
+  const auto write32 = [&file](const size_t at, const uint32_t value) {
+    file[at] = static_cast<uint8_t>((value >> 24) & 0xFF);
+    file[at + 1] = static_cast<uint8_t>((value >> 16) & 0xFF);
+    file[at + 2] = static_cast<uint8_t>((value >> 8) & 0xFF);
+    file[at + 3] = static_cast<uint8_t>(value & 0xFF);
+  };
+  const auto findBox = [&](const char* type) -> size_t {
+    const std::vector<uint8_t> needle(type, type + 4);
+    for (size_t i = 4; i + 4 <= file.size(); ++i) {
+      if (std::equal(needle.begin(), needle.end(), file.begin() + static_cast<std::ptrdiff_t>(i))) {
+        const size_t sizeAt = i - 4;
+        if (read32(sizeAt) >= 8 && sizeAt + read32(sizeAt) <= file.size()) {
+          return sizeAt;
+        }
+      }
+    }
+    return std::string::npos;
+  };
+  const size_t stbl = findBox("stbl");
+  if (stbl == std::string::npos) {
+    return file;
+  }
+  const size_t stblEnd = stbl + read32(stbl);
+  const auto makeBox = [](const char* type, const std::vector<uint8_t>& content) {
+    std::vector<uint8_t> box;
+    putUnsignedInt(box, static_cast<uint32_t>(8 + content.size()));
+    putFourCc(box, type);
+    box.insert(box.end(), content.begin(), content.end());
+    return box;
+  };
+
+  const std::vector<uint8_t> kidA(16, 0xA1);
+  const std::vector<uint8_t> kidB(16, 0xB2);
+  std::vector<uint8_t> senc;
+  putUnsignedInt(senc, 0);
+  putUnsignedInt(senc, 2);
+  for (int i = 0; i < 2; ++i) {
+    for (int j = 0; j < 8; ++j) {
+      senc.push_back(static_cast<uint8_t>(i * 8 + j));
+    }
+  }
+  std::vector<uint8_t> sgpd;
+  putUnsignedInt(sgpd, 0x01000000);
+  putFourCc(sgpd, "seig");
+  putUnsignedInt(sgpd, 20);
+  putUnsignedInt(sgpd, 2);
+  for (const auto& kid : {kidA, kidB}) {
+    sgpd.push_back(0);
+    sgpd.push_back(0);
+    sgpd.push_back(1);
+    sgpd.push_back(8);
+    sgpd.insert(sgpd.end(), kid.begin(), kid.end());
+  }
+  std::vector<uint8_t> sbgp;
+  putUnsignedInt(sbgp, 0);
+  putFourCc(sbgp, "seig");
+  putUnsignedInt(sbgp, 2);
+  putUnsignedInt(sbgp, 1);
+  putUnsignedInt(sbgp, 1);
+  putUnsignedInt(sbgp, 1);
+  putUnsignedInt(sbgp, 2);
+
+  std::vector<uint8_t> boxes;
+  for (const auto& box : {makeBox("senc", senc), makeBox("sgpd", sgpd), makeBox("sbgp", sbgp)}) {
+    boxes.insert(boxes.end(), box.begin(), box.end());
+  }
+  file.insert(file.begin() + static_cast<std::ptrdiff_t>(stblEnd), boxes.begin(), boxes.end());
+  for (const char* type : {"stbl", "minf", "mdia", "trak", "moov"}) {
+    const size_t at = findBox(type);
+    if (at != std::string::npos) {
+      write32(at, read32(at) + static_cast<uint32_t>(boxes.size()));
+    }
+  }
+  return file;
+}} // namespace test
 } // namespace coral
 
 #endif //CORAL_EXTRACTOR_TEST_MEDIA_H

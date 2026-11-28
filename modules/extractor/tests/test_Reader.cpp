@@ -19,6 +19,8 @@
 #include <extractor/DefaultExtractorsFactory.h>
 #include <extractor/Reader.h>
 
+#include <media/CryptoInfo.h>
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -36,6 +38,7 @@ using coral::AVReader;
 using coral::AVSample;
 using coral::AVSeekMap;
 using coral::AVTrackInfo;
+using coral::CryptoInfo;
 using coral::Definitions;
 using coral::FileTypes;
 using coral::MediaType;
@@ -53,6 +56,7 @@ struct DeliveredSample {
   uint32_t flags = 0;
   size_t size = 0;
   std::vector<uint8_t> payload;
+  std::shared_ptr<CryptoInfo> cryptoInfo;
 };
 
 /**
@@ -91,6 +95,7 @@ public:
       delivered.timeUs = sample.timeUs;
       delivered.flags = sample.flags;
       delivered.size = sample.size();
+      delivered.cryptoInfo = sample.cryptoInfo;
       if (sample.array() != nullptr && sample.size() > 0) {
         delivered.payload.assign(sample.array(), sample.array() + sample.size());
       }
@@ -496,6 +501,19 @@ TEST(AVReaderTest, DetectsAndExtractsAnMp4File) {
 // OGG
 // ==================================================================================================
 
+TEST(AVReaderTest, AssignsSeigSampleGroupKidsToSamples) {
+  auto media = coral::test::withSeigSampleGroups(coral::test::buildMp4(2));
+  ReaderHarness harness(std::move(media), FileTypes::MP4);
+  harness.registerConsumer(0);
+  ASSERT_TRUE(harness.prepare());
+  ASSERT_EQ(AVReader::kResultEndOfInput, harness.readToEnd());
+  const auto& samples = harness.samples(0);
+  ASSERT_EQ(samples.size(), 2U);
+  ASSERT_NE(samples[0].cryptoInfo, nullptr);
+  ASSERT_NE(samples[1].cryptoInfo, nullptr);
+  EXPECT_EQ(samples[0].cryptoInfo->keyIdData(), std::vector<uint8_t>(16, 0xA1));
+  EXPECT_EQ(samples[1].cryptoInfo->keyIdData(), std::vector<uint8_t>(16, 0xB2));
+}
 TEST(AVReaderTest, DetectsAndExtractsAnOggVorbisStream) {
   const int packetCount = 10;
   auto media = coral::test::buildOggVorbis(44100, 2, packetCount);
