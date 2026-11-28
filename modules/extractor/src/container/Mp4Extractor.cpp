@@ -2899,6 +2899,43 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
     cursor = box.nextOffset;
   }
 
+  // A fragmented track can rotate keys per sample group inside the traf. Parse the seig
+  // descriptions and their sbgp ranges with the same helpers as the sample table, then map them
+  // onto the senc entries of this fragment.
+  Track groupTrack;
+  cursor = offset;
+  while (cursor + 8 <= end) {
+    const BoxHeader box = readBoxHeader(data, cursor, end);
+    if (!box.valid) {
+      break;
+    }
+    if (box.type == kSgpd) {
+      parseSeigSampleGroup(data, box.payloadOffset, box.payloadSize, groupTrack);
+    } else if (box.type == kSbgp) {
+      parseSbgpSampleGroup(data, box.payloadOffset, box.payloadSize, groupTrack);
+    }
+    if (box.nextOffset <= cursor) {
+      break;
+    }
+    cursor = box.nextOffset;
+  }
+  if (!groupTrack.cencSampleGroupKeyIds.empty() && !groupTrack.cencSampleGroups.empty()) {
+    size_t groupSampleIndex = 0;
+    for (const auto& group : groupTrack.cencSampleGroups) {
+      for (uint32_t i = 0; i < group.sampleCount && groupSampleIndex < cencSamples.size();
+           ++i, ++groupSampleIndex) {
+        if (group.groupIndex == 0 ||
+            group.groupIndex > groupTrack.cencSampleGroupKeyIds.size()) {
+          continue;
+        }
+        const auto& keyId = groupTrack.cencSampleGroupKeyIds[group.groupIndex - 1];
+        if (!keyId.empty() && cencSamples[groupSampleIndex] != nullptr) {
+          cencSamples[groupSampleIndex]->setKeyId(keyId);
+        }
+      }
+    }
+  }
+
   cursor = offset;
   size_t fragmentSampleIndex = 0;
   while (cursor + 8 <= end) {
