@@ -225,7 +225,9 @@ bool WmfVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   const std::shared_ptr<VideoSurface>& surface,
   const std::shared_ptr<CryptoConfig>& cryptoConfig) {
   if (cryptoConfig != nullptr) {
-    mProtected = true;
+    if (!configure(format, surface)) {
+      return false;
+    }
     const auto native = std::dynamic_pointer_cast<NativeCryptoConfig>(cryptoConfig);
     if (native != nullptr && native->nativeTrustedInput() != nullptr) {
       auto* trusted = static_cast<IMFTrustedInput*>(native->nativeTrustedInput());
@@ -236,7 +238,16 @@ bool WmfVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
             reinterpret_cast<void**>(mDecrypter.GetAddressOf()));
       }
     }
-    MINILOG_ERROR("protected video decoding is not implemented by the WMF transform decoder");
+    if (mDecrypter != nullptr && mInputMediaType != nullptr) {
+      mDecrypterTransform.attach(mDecrypter);
+      if (SUCCEEDED(mDecrypterTransform.setInputType(mInputMediaType.Get()))) {
+        mTransform.get()->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+        mDecrypterTransform.notifyStartOfStream();
+        mProtected = true;
+        return true;
+      }
+    }
+    MINILOG_ERROR("the CDM decrypter could not be configured for protected video");
     return false;
   }
   mProtected = false;
@@ -357,6 +368,7 @@ bool WmfVideoDecoder::createInputMediaType() {
   }
 
   WmfMediaUtils::fillVideoMediaType(mediaType.Get(), mInputFormat, mInputSubType);
+  mInputMediaType = mediaType;
 
   // The H.264/HEVC decoders need the sequence header when the stream does not contain the
   // parameter sets in band.
@@ -587,6 +599,57 @@ std::shared_ptr<AVPacketBuffer> WmfVideoDecoder::dequeueInputBuffer() {
   return mInputBuffer;
 }
 
+void WmfVideoDecoder::queueSecureInputBuffer(
+    std::shared_ptr<AVPacketBuffer> inputBuffer,
+    const std::shared_ptr<CryptoInfo>& cryptoInfo) {
+  if (!mProtected || !mDecrypterTransform.isValid() || cryptoInfo == nullptr) {
+    queueInputBuffer(std::move(inputBuffer));
+    return;
+  }
+  if (!inputBuffer || !mTransform.isValid()) {
+    return;
+  }
+  mInputDequeued = false;
+  if (inputBuffer->isEndOfStream()) {
+    mInputEndOfStream = true;
+    return;
+  }
+  const auto size = inputBuffer->size();
+  if (size == 0) {
+    return;
+  }
+  auto sample = WmfMediaUtils::createSample(inputBuffer->array(), size,
+      inputBuffer->timeUs(), inputBuffer->isKeyFrame()
+          ? AVBuffer::kKeyFrame
+          : AVBuffer::kNone);
+  if (sample == nullptr) {
+    return;
+  }
+  const HRESULT attributes = WmfMediaUtils::applyCryptoInfo(sample.Get(), *cryptoInfo);
+  if (FAILED(attributes)) {
+    WmfMediaUtils::handleHresult(nullptr, attributes,
+        "the video sample rejected its CENC attributes");
+    return;
+  }
+  const HRESULT input = mDecrypterTransform.processInput(sample.Get());
+  if (input == MF_E_NOTACCEPTING) {
+    return;
+  }
+  if (FAILED(input)) {
+    WmfMediaUtils::handleHresult(nullptr, input, "the CDM decrypter rejected the input sample");
+    return;
+  }
+  Microsoft::WRL::ComPtr<IMFSample> clearSample;
+  while (mDecrypterTransform.processOutput(clearSample) == S_OK && clearSample != nullptr) {
+    const HRESULT decoded = mTransform.processInput(clearSample.Get());
+    if (FAILED(decoded)) {
+      WmfMediaUtils::handleHresult(nullptr, decoded,
+          "the video decoder rejected a decrypted sample");
+      return;
+    }
+    clearSample.Reset();
+  }
+}
 void WmfVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) {
   if (!inputBuffer || !mTransform.isValid()) {
     return;

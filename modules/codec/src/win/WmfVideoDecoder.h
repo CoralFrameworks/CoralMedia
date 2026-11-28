@@ -57,6 +57,9 @@ public:
     const std::shared_ptr<VideoSurface>& surface,
     const std::shared_ptr<CryptoConfig>& cryptoConfig) override;
 
+  void queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
+      const std::shared_ptr<CryptoInfo>& cryptoInfo) override;
+
   void start() override;
 
   void stop() override;
@@ -151,6 +154,8 @@ private:
   bool mProtected = false;
   Microsoft::WRL::ComPtr<IMFInputTrustAuthority> mInputTrustAuthority;
   Microsoft::WRL::ComPtr<IMFTransform> mDecrypter;
+  WmfTransformContext mDecrypterTransform;
+  Microsoft::WRL::ComPtr<IMFMediaType> mInputMediaType;
   bool mInputDequeued = false;
   bool mInputEndOfStream = false;
   bool mOutputEndOfStream = false;
