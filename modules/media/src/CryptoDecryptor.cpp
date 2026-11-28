@@ -275,4 +275,64 @@ std::vector<uint8_t> Aes128CbcDecryptor::decrypt(const std::vector<uint8_t>& key
   return result;
 }
 
+void Aes128CbcDecryptor::cbcPatternDecrypt(const std::vector<uint8_t>& key,
+    const std::vector<uint8_t>& iv, uint8_t* data, const size_t size,
+    const int cryptBlocks, const int skipBlocks) {
+  if (key.size() < 16 || data == nullptr || size < 16 || cryptBlocks <= 0) {
+    return;
+  }
+  const int period = cryptBlocks + skipBlocks;
+  if (period <= 0) {
+    return;
+  }
+  uint8_t roundKey[176] = {};
+  expandKey(key.data(), roundKey);
+  uint8_t previous[16] = {};
+  for (int i = 0; i < 16; ++i) {
+    previous[i] = i < static_cast<int>(iv.size()) ? iv[i] : 0;
+  }
+  for (size_t offset = 0; offset + 16 <= size; offset += 16) {
+    const int index = static_cast<int>((offset / 16) % static_cast<size_t>(period));
+    if (index >= cryptBlocks) {
+      continue;
+    }
+    uint8_t ciphertext[16];
+    std::copy(data + offset, data + offset + 16, ciphertext);
+    decryptBlock(roundKey, data + offset);
+    for (int i = 0; i < 16; ++i) {
+      data[offset + i] ^= previous[i];
+      previous[i] = ciphertext[i];
+    }
+  }
+}
+
+void Aes128CbcDecryptor::cbcPatternEncrypt(const std::vector<uint8_t>& key,
+    const std::vector<uint8_t>& iv, uint8_t* data, const size_t size,
+    const int cryptBlocks, const int skipBlocks) {
+  if (key.size() < 16 || data == nullptr || size < 16 || cryptBlocks <= 0) {
+    return;
+  }
+  const int period = cryptBlocks + skipBlocks;
+  if (period <= 0) {
+    return;
+  }
+  uint8_t roundKey[176] = {};
+  expandKey(key.data(), roundKey);
+  uint8_t previous[16] = {};
+  for (int i = 0; i < 16; ++i) {
+    previous[i] = i < static_cast<int>(iv.size()) ? iv[i] : 0;
+  }
+  for (size_t offset = 0; offset + 16 <= size; offset += 16) {
+    const int index = static_cast<int>((offset / 16) % static_cast<size_t>(period));
+    if (index >= cryptBlocks) {
+      continue;
+    }
+    for (int i = 0; i < 16; ++i) {
+      data[offset + i] ^= previous[i];
+    }
+    encryptBlock(roundKey, data + offset);
+    std::copy(data + offset, data + offset + 16, previous);
+  }
+}
+
 } // namespace coral

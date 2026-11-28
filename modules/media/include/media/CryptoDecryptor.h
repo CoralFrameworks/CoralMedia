@@ -24,6 +24,16 @@ public:
       uint8_t* data,
       size_t size);
 
+  /** Decrypts AES-CBC blocks using the CENC cbcs crypt/skip pattern. */
+  static void cbcPatternDecrypt(const std::vector<uint8_t>& key,
+      const std::vector<uint8_t>& iv, uint8_t* data, size_t size,
+      int cryptBlocks, int skipBlocks);
+
+  /** Encrypts AES-CBC blocks using the CENC cbcs pattern, for tests. */
+  static void cbcPatternEncrypt(const std::vector<uint8_t>& key,
+      const std::vector<uint8_t>& iv, uint8_t* data, size_t size,
+      int cryptBlocks, int skipBlocks);
+
   static void ctrDecryptSubsamples(const std::vector<uint8_t>& key,
       const std::vector<uint8_t>& iv,
       uint8_t* data,

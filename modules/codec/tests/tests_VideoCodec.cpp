@@ -24,6 +24,7 @@
 #include <win/WmfVideoEncoder.h>
 
 #include <codec/HardwareVideo.h>
+#include <media/CryptoDecryptor.h>
 
 #include <d3d11.h>
 #include <mfapi.h>
@@ -1050,6 +1051,22 @@ TEST(WmfVideoCodec, FactorySupportsH264) {
     CodecManufacturer::kHardware, nullptr), nullptr);
 }
 
+TEST(WmfVideoCodec, DecryptsTheCbcsPattern) {
+  std::vector<uint8_t> key(16, 0x11);
+  std::vector<uint8_t> iv(16, 0x22);
+  std::vector<uint8_t> plaintext(64);
+  for (size_t i = 0; i < plaintext.size(); ++i) {
+    plaintext[i] = static_cast<uint8_t>(i);
+  }
+  std::vector<uint8_t> ciphertext = plaintext;
+  Aes128CbcDecryptor::cbcPatternEncrypt(key, iv, ciphertext.data(),
+      ciphertext.size(), 1, 9);
+  EXPECT_NE(ciphertext[0], plaintext[0]);
+  EXPECT_EQ(ciphertext[16], plaintext[16]);
+  Aes128CbcDecryptor::cbcPatternDecrypt(key, iv, ciphertext.data(),
+      ciphertext.size(), 1, 9);
+  EXPECT_EQ(ciphertext, plaintext);
+}
 TEST(WmfVideoCodec, AppliesCencAttributesToASample) {
   CryptoInfo crypto;
   crypto.setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
