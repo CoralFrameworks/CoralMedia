@@ -36,6 +36,11 @@ public:
   std::unique_ptr<VideoDecoder>
   createVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer) override;
 
+  bool requiresSecureDecoder(VideoCodecType codecType) override;
+
+  std::unique_ptr<VideoDecoder>
+  createSecureVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer) override;
+
   std::unique_ptr<VideoEncoder>
   createVideoEncoder(VideoCodecType codecType, CodecManufacturer manufacturer,
     const std::shared_ptr<SurfaceHolder>& surfaceHolder) override;
