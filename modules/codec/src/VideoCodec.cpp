@@ -62,6 +62,11 @@ public:
   std::unique_ptr<VideoDecoder>
   createVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer) override;
 
+  bool requiresSecureDecoder(VideoCodecType codecType) override;
+
+  std::unique_ptr<VideoDecoder>
+  createSecureVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer) override;
+
   std::unique_ptr<VideoEncoder>
   createVideoEncoder(VideoCodecType codecType,
       CodecManufacturer manufacturer,
@@ -120,6 +125,32 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
   return false;
 }
 
+bool VideoCodecFactoryImpl::requiresSecureDecoder(const VideoCodecType codecType) {
+#if defined(WINDOWS) || defined(WIN32)
+  GUID subType{};
+  return WmfMediaUtils::videoCodecTypeToSubtype(codecType, subType) &&
+      WmfMediaUtils::isTransformAvailable(true, subType, true);
+#else
+  static_cast<void>(codecType);
+  return false;
+#endif
+}
+
+std::unique_ptr<VideoDecoder> VideoCodecFactoryImpl::createSecureVideoDecoder(
+    const VideoCodecType codecType, const CodecManufacturer manufacturer) {
+  static_cast<void>(manufacturer);
+#if defined(WINDOWS) || defined(WIN32)
+  GUID subType{};
+  if (!WmfMediaUtils::videoCodecTypeToSubtype(codecType, subType) ||
+      !WmfMediaUtils::isTransformAvailable(true, subType, true)) {
+    return nullptr;
+  }
+  return std::make_unique<WmfVideoDecoder>();
+#else
+  static_cast<void>(codecType);
+  return nullptr;
+#endif
+}
 std::unique_ptr<VideoDecoder>
 VideoCodecFactoryImpl::createVideoDecoder(const VideoCodecType codecType, const CodecManufacturer manufacturer) {
   // checks if we don't support VideoCodecType

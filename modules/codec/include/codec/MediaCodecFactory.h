@@ -83,6 +83,20 @@ public:
   virtual std::unique_ptr<VideoDecoder>
   createVideoDecoder(VideoCodecType formatType, CodecManufacturer manufacturer) = 0;
 
+  /** Whether a platform-protected decoder is required for the crypto config. */
+  virtual bool requiresSecureDecoder(VideoCodecType formatType) {
+    static_cast<void>(formatType);
+    return false;
+  }
+
+  /** Creates a decoder that can consume a platform CryptoConfig, or null. */
+  virtual std::unique_ptr<VideoDecoder>
+  createSecureVideoDecoder(VideoCodecType formatType, CodecManufacturer manufacturer) {
+    static_cast<void>(formatType);
+    static_cast<void>(manufacturer);
+    return nullptr;
+  }
+
   /**
    * Creates a new VideoEncoder
    */
