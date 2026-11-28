@@ -3640,6 +3640,16 @@ void AVMp4Extractor::updateCurrentSample(Track& track) {
     if (track.nextSampleIndex < track.sampleCryptos.size()) {
       track.currentCryptoInfo = track.sampleCryptos[track.nextSampleIndex];
     }
+    if (track.currentCryptoInfo != nullptr &&
+        track.currentCryptoInfo->keyIdData().empty() &&
+        track.currentDescriptionIndex > 0 &&
+        track.currentDescriptionIndex <= track.sampleDescriptions.size()) {
+      const auto& keyId =
+          track.sampleDescriptions[track.currentDescriptionIndex - 1].cencKeyId;
+      if (!keyId.empty()) {
+        track.currentCryptoInfo->setKeyId(keyId);
+      }
+    }
     track.currentSampleValid = true;
     return;
   }
@@ -3653,6 +3663,16 @@ void AVMp4Extractor::updateCurrentSample(Track& track) {
     track.currentDescriptionIndex = sample.sampleDescriptionIndex;
     track.currentCryptoInfo = sample.cryptoInfo;
     track.currentFromFragment = true;
+    if (track.currentCryptoInfo != nullptr &&
+        track.currentCryptoInfo->keyIdData().empty() &&
+        track.currentDescriptionIndex > 0 &&
+        track.currentDescriptionIndex <= track.sampleDescriptions.size()) {
+      const auto& keyId =
+          track.sampleDescriptions[track.currentDescriptionIndex - 1].cencKeyId;
+      if (!keyId.empty()) {
+        track.currentCryptoInfo->setKeyId(keyId);
+      }
+    }
     track.currentSampleValid = true;
   }
 }
