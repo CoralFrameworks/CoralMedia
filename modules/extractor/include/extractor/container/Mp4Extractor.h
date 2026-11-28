@@ -233,6 +233,11 @@ private:
     int cencIvSize = 8;
     /** The default KID of the CENC protection. */
     std::vector<uint8_t> cencKeyId;
+    /** The scheme_type of the schm box, e.g. cenc or cbcs. */
+    uint32_t cencScheme = 0;
+    int cencCryptByteBlock = 0;
+    int cencSkipByteBlock = 0;
+    std::vector<uint8_t> cencConstantIv;
     /**
      * The offset to add to the timing that a subtitle sample states in its own data, or
      * {@link MediaFormat::OFFSET_SAMPLE_RELATIVE} when that timing is relative to the sample.

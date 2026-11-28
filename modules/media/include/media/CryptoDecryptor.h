@@ -29,6 +29,13 @@ public:
       const std::vector<uint8_t>& iv, uint8_t* data, size_t size,
       int cryptBlocks, int skipBlocks);
 
+  /** Applies the cbcs pattern to each encrypted subsample range. */
+  static void cbcPatternDecryptSubsamples(const std::vector<uint8_t>& key,
+      const std::vector<uint8_t>& iv, uint8_t* data, size_t size,
+      const std::vector<int>& clearSizes,
+      const std::vector<int>& encryptedSizes,
+      int cryptBlocks, int skipBlocks);
+
   /** Encrypts AES-CBC blocks using the CENC cbcs pattern, for tests. */
   static void cbcPatternEncrypt(const std::vector<uint8_t>& key,
       const std::vector<uint8_t>& iv, uint8_t* data, size_t size,

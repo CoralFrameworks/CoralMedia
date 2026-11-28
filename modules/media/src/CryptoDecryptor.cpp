@@ -306,6 +306,24 @@ void Aes128CbcDecryptor::cbcPatternDecrypt(const std::vector<uint8_t>& key,
   }
 }
 
+void Aes128CbcDecryptor::cbcPatternDecryptSubsamples(const std::vector<uint8_t>& key,
+    const std::vector<uint8_t>& iv, uint8_t* data, const size_t size,
+    const std::vector<int>& clearSizes, const std::vector<int>& encryptedSizes,
+    const int cryptBlocks, const int skipBlocks) {
+  if (data == nullptr || clearSizes.size() != encryptedSizes.size()) {
+    return;
+  }
+  size_t offset = 0;
+  for (size_t i = 0; i < clearSizes.size(); ++i) {
+    offset += static_cast<size_t>(std::max(0, clearSizes[i]));
+    const size_t encrypted = static_cast<size_t>(std::max(0, encryptedSizes[i]));
+    if (offset + encrypted > size) {
+      return;
+    }
+    cbcPatternDecrypt(key, iv, data + offset, encrypted, cryptBlocks, skipBlocks);
+    offset += encrypted;
+  }
+}
 void Aes128CbcDecryptor::cbcPatternEncrypt(const std::vector<uint8_t>& key,
     const std::vector<uint8_t>& iv, uint8_t* data, const size_t size,
     const int cryptBlocks, const int skipBlocks) {

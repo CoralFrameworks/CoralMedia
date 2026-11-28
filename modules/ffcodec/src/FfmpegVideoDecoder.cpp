@@ -37,10 +37,17 @@ void decryptInputPacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
     Aes128CbcDecryptor::ctrDecryptSubsamples(key, iv16, inputBuffer->array(),
         inputBuffer->size(), cryptoInfo->clearDataSizes(), cryptoInfo->encryptedDataSizes());
   } else if (cryptoInfo->mode() == CryptoMode::CRYPTO_MODE_AES_CBC) {
-    const auto plaintext = Aes128CbcDecryptor::decrypt(key, iv16,
-        std::vector<uint8_t>(inputBuffer->array(), inputBuffer->array() + inputBuffer->size()));
-    if (plaintext.size() == inputBuffer->size()) {
-      std::copy(plaintext.begin(), plaintext.end(), inputBuffer->array());
+    if (cryptoInfo->cryptByteBlockCount() > 0) {
+      Aes128CbcDecryptor::cbcPatternDecryptSubsamples(key, iv16,
+          inputBuffer->array(), inputBuffer->size(),
+          cryptoInfo->clearDataSizes(), cryptoInfo->encryptedDataSizes(),
+          cryptoInfo->cryptByteBlockCount(), cryptoInfo->skipByteBlockCount());
+    } else {
+      const auto plaintext = Aes128CbcDecryptor::decrypt(key, iv16,
+          std::vector<uint8_t>(inputBuffer->array(), inputBuffer->array() + inputBuffer->size()));
+      if (plaintext.size() == inputBuffer->size()) {
+        std::copy(plaintext.begin(), plaintext.end(), inputBuffer->array());
+      }
     }
   }
   inputBuffer->setCryptoInfo(nullptr);

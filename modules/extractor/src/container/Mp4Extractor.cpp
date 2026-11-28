@@ -123,6 +123,9 @@ constexpr uint32_t kEncv = 0x656E6376; // "encv"
 constexpr uint32_t kEnca = 0x656E6361; // "enca"
 constexpr uint32_t kSinf = 0x73696E66; // "sinf"
 constexpr uint32_t kFrma = 0x66726D61; // "frma"
+constexpr uint32_t kSchm = 0x7363686D; // "schm"
+constexpr uint32_t kCbcs = 0x63626373; // "cbcs"
+constexpr uint32_t kCens = 0x63656E73; // "cens"
 constexpr uint32_t kSchi = 0x73636869; // "schi"
 constexpr uint32_t kTenc = 0x74656E63; // "tenc"
 constexpr uint32_t kSenc = 0x73656E63; // "senc"
@@ -1312,6 +1315,8 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
           break;
         }
         int ivSize = 8;
+        const SampleDescription* cencDescription = track.sampleDescriptions.empty()
+            ? nullptr : &track.sampleDescriptions[0];
         if (!track.sampleDescriptions.empty() && track.sampleDescriptions[0].encrypted &&
             track.sampleDescriptions[0].cencIvSize > 0) {
           ivSize = track.sampleDescriptions[0].cencIvSize;
@@ -1324,12 +1329,23 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
         for (uint32_t i = 0; i < sampleCount &&
              field + ivSize + (wholeSample ? 0 : 2) <= end; ++i) {
           auto crypto = std::make_shared<CryptoInfo>();
-          crypto->setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
+          const bool cbcs = cencDescription != nullptr &&
+              (cencDescription->cencScheme == kCbcs || cencDescription->cencScheme == kCens);
+          crypto->setMode(cbcs ? CryptoMode::CRYPTO_MODE_AES_CBC
+                               : CryptoMode::CRYPTO_MODE_AES_CTR);
+          if (cbcs) {
+            crypto->setCbcPattern(cencDescription->cencCryptByteBlock,
+                cencDescription->cencSkipByteBlock);
+          }
           std::vector<uint8_t> iv;
           for (int j = 0; j < ivSize; ++j) {
             iv.push_back(loadUInt8(data, field + static_cast<uint64_t>(j)));
           }
           crypto->setIv(std::move(iv));
+          if (cbcs && iv.empty() && cencDescription != nullptr &&
+              !cencDescription->cencConstantIv.empty()) {
+            crypto->setIv(cencDescription->cencConstantIv);
+          }
           field += static_cast<uint64_t>(ivSize);
           uint16_t subsampleCount = 0;
           if (!wholeSample) {
@@ -1488,6 +1504,13 @@ void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const 
         }
         description.encrypted = true;
         const uint64_t sinfBox = findChildBox(data, childStart, cursor + entrySize, kSinf);
+        if (sinfBox != 0) {
+          const uint64_t schm = findChildBox(data, sinfBox + 8,
+              sinfBox + loadUInt32(data, sinfBox), kSchm);
+          if (schm != 0 && schm + 16 <= cursor + entrySize) {
+            description.cencScheme = loadUInt32(data, schm + 12);
+          }
+        }
         const uint64_t schi = sinfBox != 0
             ? findChildBox(data, sinfBox + 8, sinfBox + loadUInt32(data, sinfBox), kSchi)
             : 0;
@@ -1496,9 +1519,18 @@ void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const 
             : 0;
         if (tenc != 0 && tenc + 8 + 8 <= cursor + entrySize) {
           const uint64_t payload = tenc + 8;
+          const uint8_t pattern = loadUInt8(data, payload + 5);
+          description.cencCryptByteBlock = pattern >> 4;
+          description.cencSkipByteBlock = pattern & 0x0F;
           description.cencIvSize = loadUInt8(data, payload + 7);
           for (int i = 0; i < 16; ++i) {
             description.cencKeyId.push_back(loadUInt8(data, payload + 8 + i));
+          }
+          if (description.cencIvSize == 0 && payload + 24 <= tenc + loadUInt32(data, tenc)) {
+            const uint8_t constantSize = loadUInt8(data, payload + 24);
+            for (int i = 0; i < constantSize && i < 16; ++i) {
+              description.cencConstantIv.push_back(loadUInt8(data, payload + 25 + i));
+            }
           }
         }
       }
@@ -2857,8 +2889,10 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
   const uint64_t inputLength = inputLength_ > 0 ? static_cast<uint64_t>(inputLength_) : 0;
 
   int ivSize = 8;
+  const SampleDescription* cencDescription = nullptr;
   if (descriptionIndex > 0 && descriptionIndex <= track->sampleDescriptions.size()) {
     const auto& description = track->sampleDescriptions[descriptionIndex - 1];
+    cencDescription = &description;
     if (description.encrypted && description.cencIvSize > 0) {
       ivSize = description.cencIvSize;
     }
@@ -2875,7 +2909,14 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
       uint64_t field = box.payloadOffset + 8;
       for (uint32_t i = 0; i < sampleCount && field + ivSize + 2 <= end; ++i) {
         auto crypto = std::make_shared<CryptoInfo>();
-        crypto->setMode(CryptoMode::CRYPTO_MODE_AES_CTR);
+        const bool cbcs = cencDescription != nullptr &&
+            (cencDescription->cencScheme == kCbcs || cencDescription->cencScheme == kCens);
+        crypto->setMode(cbcs ? CryptoMode::CRYPTO_MODE_AES_CBC
+                             : CryptoMode::CRYPTO_MODE_AES_CTR);
+        if (cbcs) {
+          crypto->setCbcPattern(cencDescription->cencCryptByteBlock,
+              cencDescription->cencSkipByteBlock);
+        }
         std::vector<uint8_t> iv;
         for (int j = 0; j < ivSize; ++j) {
           iv.push_back(loadUInt8(data, field + static_cast<uint64_t>(j)));

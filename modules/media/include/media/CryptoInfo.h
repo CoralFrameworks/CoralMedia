@@ -47,6 +47,12 @@ private:
   std::vector<uint8_t> keyBuffer;
   /** The 16 byte key id of the sample, when it carries one. */
   std::vector<uint8_t> keyIdBuffer;
+  /** cbcs/cens crypt_byte_block, 0 for whole-block CBC. */
+  int cryptByteBlock = 0;
+  /** cbcs/cens skip_byte_block. */
+  int skipByteBlock = 0;
+  /** The constant IV used when a sample has no per-sample IV. */
+  std::vector<uint8_t> constantIvBuffer;
 
   /**
    * The type of encryption that has been applied. Must be one of the {@link CryptoMode} values.
@@ -77,6 +83,11 @@ public:
   void setMode(const CryptoMode mode) { cryptoMode = mode; }
   void setKey(std::vector<uint8_t> key) { keyBuffer = std::move(key); }
   void setKeyId(std::vector<uint8_t> keyId) { keyIdBuffer = std::move(keyId); }
+  void setCbcPattern(const int cryptBlocks, const int skipBlocks) {
+    cryptByteBlock = cryptBlocks;
+    skipByteBlock = skipBlocks;
+  }
+  void setConstantIv(std::vector<uint8_t> iv) { constantIvBuffer = std::move(iv); }
   void setIv(std::vector<uint8_t> iv) { ivBuffer = std::move(iv); }
   void setSubsampleCount(const size_t count) {
     numBytesOfClearData.assign(count, 0);
@@ -106,6 +117,11 @@ public:
 
   [[nodiscard]] const std::vector<uint8_t>& keyData() const { return keyBuffer; }
   [[nodiscard]] const std::vector<uint8_t>& keyIdData() const { return keyIdBuffer; }
+  [[nodiscard]] int cryptByteBlockCount() const { return cryptByteBlock; }
+  [[nodiscard]] int skipByteBlockCount() const { return skipByteBlock; }
+  [[nodiscard]] const std::vector<uint8_t>& constantIvData() const {
+    return constantIvBuffer;
+  }
   [[nodiscard]] const std::vector<uint8_t>& ivData() const { return ivBuffer; }
   [[nodiscard]] size_t subsampleCount() const { return numBytesOfClearData.size(); }
   [[nodiscard]] const std::vector<int>& clearDataSizes() const { return numBytesOfClearData; }
