@@ -11,6 +11,7 @@ set(PUBLIC_HDRS
     include/codec/CodecTypes.h
     include/codec/Error.h
     include/codec/HardwareVideo.h
+    include/codec/CryptoConfig.h
     include/codec/MediaCodec.h
     include/codec/MediaCodecFactory.h
     include/codec/MediaExtractor.h

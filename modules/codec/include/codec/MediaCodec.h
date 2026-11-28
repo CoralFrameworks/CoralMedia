@@ -22,6 +22,7 @@
 #include <media/SampleBuffer.h>
 #include <media/PixelBuffer.h>
 #include <media/SurfaceFrameSource.h>
+#include <codec/CryptoConfig.h>
 
 #include <memory>
 
@@ -280,6 +281,17 @@ public:
    *                {@link ByteBuffer} output. Only supported on Android Platform.
    */
   virtual bool configure(const std::shared_ptr<MediaFormat> &format, const std::shared_ptr<VideoSurface> &surface) = 0;
+
+  /**
+   * Configures a component for protected content. The default implementation ignores the crypto
+   * config; a decoder that can consume a platform CDM overrides it.
+   */
+  virtual bool configure(const std::shared_ptr<MediaFormat> &format,
+      const std::shared_ptr<VideoSurface> &surface,
+      const std::shared_ptr<CryptoConfig> &cryptoConfig) {
+    static_cast<void>(cryptoConfig);
+    return configure(format, surface);
+  }
 };
 
 /**
@@ -311,6 +323,17 @@ public:
    *                {@link ByteBuffer} output. Only supported on Android Platform.
    */
   virtual bool configure(const std::shared_ptr<MediaFormat> &format, const std::shared_ptr<VideoSurface> &surface) = 0;
+
+  /**
+   * Configures a component for protected content. The default implementation ignores the crypto
+   * config; a decoder that can consume a platform CDM overrides it.
+   */
+  virtual bool configure(const std::shared_ptr<MediaFormat> &format,
+      const std::shared_ptr<VideoSurface> &surface,
+      const std::shared_ptr<CryptoConfig> &cryptoConfig) {
+    static_cast<void>(cryptoConfig);
+    return configure(format, surface);
+  }
 };
 
 /**
