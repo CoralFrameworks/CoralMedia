@@ -45,6 +45,8 @@ private:
    * The 16 byte key id.
    */
   std::vector<uint8_t> keyBuffer;
+  /** The 16 byte key id of the sample, when it carries one. */
+  std::vector<uint8_t> keyIdBuffer;
 
   /**
    * The type of encryption that has been applied. Must be one of the {@link CryptoMode} values.
@@ -74,6 +76,7 @@ public:
 
   void setMode(const CryptoMode mode) { cryptoMode = mode; }
   void setKey(std::vector<uint8_t> key) { keyBuffer = std::move(key); }
+  void setKeyId(std::vector<uint8_t> keyId) { keyIdBuffer = std::move(keyId); }
   void setIv(std::vector<uint8_t> iv) { ivBuffer = std::move(iv); }
   void setSubsampleCount(const size_t count) {
     numBytesOfClearData.assign(count, 0);
@@ -102,6 +105,7 @@ public:
   }
 
   [[nodiscard]] const std::vector<uint8_t>& keyData() const { return keyBuffer; }
+  [[nodiscard]] const std::vector<uint8_t>& keyIdData() const { return keyIdBuffer; }
   [[nodiscard]] const std::vector<uint8_t>& ivData() const { return ivBuffer; }
   [[nodiscard]] size_t subsampleCount() const { return numBytesOfClearData.size(); }
   [[nodiscard]] const std::vector<int>& clearDataSizes() const { return numBytesOfClearData; }
