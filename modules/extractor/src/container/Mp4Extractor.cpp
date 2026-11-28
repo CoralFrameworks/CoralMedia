@@ -126,6 +126,7 @@ constexpr uint32_t kFrma = 0x66726D61; // "frma"
 constexpr uint32_t kSchi = 0x73636869; // "schi"
 constexpr uint32_t kTenc = 0x74656E63; // "tenc"
 constexpr uint32_t kSenc = 0x73656E63; // "senc"
+constexpr uint32_t kSeig = 0x73656967; // "seig"
 constexpr uint32_t kAc3 = 0x61632D33;  // "ac-3"
 constexpr uint32_t kEc3 = 0x65632D33;  // "ec-3"
 constexpr uint32_t kAc4 = 0x61632D34;  // "ac-4"
@@ -1296,6 +1297,14 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
         parseStss(data, box.payloadOffset, box.payloadSize, track);
         break;
       }
+      case kSgpd: {
+        parseSeigSampleGroup(data, box.payloadOffset, box.payloadSize, track);
+        break;
+      }
+      case kSbgp: {
+        parseSbgpSampleGroup(data, box.payloadOffset, box.payloadSize, track);
+        break;
+      }
       case kSenc: {
         // A non-fragmented movie keeps its per-sample CENC metadata in the sample table. The box
         // mirrors the traf senc layout: version/flags, sample count, then IVs and subsample ranges.
@@ -1347,8 +1356,108 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
     }
     cursor = box.nextOffset;
   }
+  applySeigSampleGroups(track);
 }
 
+void AVMp4Extractor::parseSeigSampleGroup(AVDataBuffer& data, const uint64_t offset,
+                                          const uint64_t size, Track& track) {
+  if (size < 12) {
+    return;
+  }
+  const uint64_t end = offset + size;
+  const uint32_t version = loadUInt32(data, offset) >> 24;
+  if (loadUInt32(data, offset + 4) != kSeig) {
+    return;
+  }
+  uint64_t field = offset + 8;
+  uint32_t defaultLength = 0;
+  uint32_t entryCount = 0;
+  if (version == 1) {
+    if (field + 8 > end) {
+      return;
+    }
+    defaultLength = loadUInt32(data, field);
+    entryCount = loadUInt32(data, field + 4);
+    field += 8;
+  } else {
+    if (field + 4 > end) {
+      return;
+    }
+    entryCount = loadUInt32(data, field);
+    field += 4;
+  }
+  track.cencSampleGroupKeyIds.clear();
+  for (uint32_t i = 0; i < entryCount; ++i) {
+    uint32_t entryLength = version == 1 ? defaultLength : 20;
+    if (version == 1 && defaultLength == 0) {
+      if (field + 4 > end) {
+        return;
+      }
+      entryLength = loadUInt32(data, field);
+      field += 4;
+    }
+    if (entryLength < 20 || field + entryLength > end) {
+      return;
+    }
+    std::vector<uint8_t> keyId;
+    const bool isProtected = loadUInt8(data, field + 2) != 0;
+    if (isProtected) {
+      keyId.reserve(16);
+      for (int j = 0; j < 16; ++j) {
+        keyId.push_back(loadUInt8(data, field + 4 + static_cast<uint64_t>(j)));
+      }
+    }
+    track.cencSampleGroupKeyIds.push_back(std::move(keyId));
+    field += entryLength;
+  }
+}
+
+void AVMp4Extractor::parseSbgpSampleGroup(AVDataBuffer& data, const uint64_t offset,
+                                          const uint64_t size, Track& track) {
+  if (size < 12) {
+    return;
+  }
+  const uint64_t end = offset + size;
+  const uint32_t version = loadUInt32(data, offset) >> 24;
+  if (loadUInt32(data, offset + 4) != kSeig) {
+    return;
+  }
+  uint64_t field = offset + 8;
+  if (version == 1) {
+    field += 4; // grouping_type_parameter
+  }
+  if (field + 4 > end) {
+    return;
+  }
+  const uint32_t entryCount = loadUInt32(data, field);
+  field += 4;
+  track.cencSampleGroups.clear();
+  for (uint32_t i = 0; i < entryCount && field + 8 <= end; ++i) {
+    track.cencSampleGroups.push_back(
+        Track::CencSampleGroup{loadUInt32(data, field), loadUInt32(data, field + 4)});
+    field += 8;
+  }
+}
+
+void AVMp4Extractor::applySeigSampleGroups(Track& track) {
+  if (track.cencSampleGroupKeyIds.empty() || track.cencSampleGroups.empty()) {
+    return;
+  }
+  uint64_t sampleIndex = 0;
+  for (const auto& group : track.cencSampleGroups) {
+    for (uint32_t i = 0; i < group.sampleCount && sampleIndex < track.sampleCryptos.size();
+         ++i, ++sampleIndex) {
+      if (group.groupIndex == 0 || group.groupIndex > track.cencSampleGroupKeyIds.size()) {
+        continue;
+      }
+      const auto& keyId = track.cencSampleGroupKeyIds[group.groupIndex - 1];
+      auto& cryptoInfo = track.sampleCryptos[sampleIndex];
+      if (!keyId.empty() && cryptoInfo != nullptr) {
+        cryptoInfo->setKeyId(keyId);
+      }
+    }
+  }
+}
 void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
                                Track& track) {
   const uint64_t end = offset + size;

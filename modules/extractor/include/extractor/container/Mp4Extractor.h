@@ -375,6 +375,16 @@ private:
     std::deque<FragmentSample> fragments;
     /** Per-sample CENC metadata of a non-fragmented sample table. */
     std::vector<std::shared_ptr<CryptoInfo>> sampleCryptos;
+
+    struct CencSampleGroup {
+      uint32_t sampleCount = 0;
+      uint32_t groupIndex = 0;
+    };
+
+    /** KID of each seig sample group, in group_description_index order. */
+    std::vector<std::vector<uint8_t>> cencSampleGroupKeyIds;
+    /** sbgp seig entries: sample count and 1-based group index. */
+    std::vector<CencSampleGroup> cencSampleGroups;
     /** The decode time of the next movie fragment of the track, in its timescale. */
     int64_t fragmentDecodeTime = 0;
     /** Whether the decode time of the next movie fragment is known. */
@@ -536,6 +546,9 @@ private:
    * Parses a {@code stbl} box. Mirrors {@code Mp4StblAtom}.
    */
   static void parseStbl(AVDataBuffer& data, uint64_t offset, uint64_t size, Track& track);
+  static void parseSeigSampleGroup(AVDataBuffer& data, uint64_t offset, uint64_t size, Track& track);
+  static void parseSbgpSampleGroup(AVDataBuffer& data, uint64_t offset, uint64_t size, Track& track);
+  static void applySeigSampleGroups(Track& track);
 
   /**
    * Parses an {@code stsd} box and the sample entries it contains. Mirrors {@code Mp4StsdAtom} and
