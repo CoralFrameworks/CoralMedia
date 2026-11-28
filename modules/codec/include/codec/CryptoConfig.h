@@ -30,6 +30,13 @@ public:
   virtual ~CryptoConfig() = default;
 };
 
+/** A CryptoConfig that carries platform CDM handles for a native decoder. */
+class NativeCryptoConfig : public CryptoConfig {
+public:
+  [[nodiscard]] virtual void* nativeModule() const = 0;
+  [[nodiscard]] virtual void* nativeSession() const = 0;
+};
+
 } // namespace coral
 
 #endif // CORAL_CODEC_CRYPTO_CONFIG_H

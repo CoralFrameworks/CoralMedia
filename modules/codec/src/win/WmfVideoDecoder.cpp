@@ -222,6 +222,18 @@ WmfVideoDecoder::~WmfVideoDecoder() {
 }
 
 bool WmfVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
+  const std::shared_ptr<VideoSurface>& surface,
+  const std::shared_ptr<CryptoConfig>& cryptoConfig) {
+  if (cryptoConfig != nullptr) {
+    mProtected = true;
+    MINILOG_ERROR("protected video decoding is not implemented by the WMF transform decoder");
+    return false;
+  }
+  mProtected = false;
+  return configure(format, surface);
+}
+
+bool WmfVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   const std::shared_ptr<VideoSurface>& surface) {
   if (!format) {
     MINILOG_ERROR("failed to configure the video decoder: the format is null");

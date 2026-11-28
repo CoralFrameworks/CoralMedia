@@ -52,6 +52,10 @@ public:
   bool configure(const std::shared_ptr<MediaFormat>& format,
     const std::shared_ptr<VideoSurface>& surface) override;
 
+  bool configure(const std::shared_ptr<MediaFormat>& format,
+    const std::shared_ptr<VideoSurface>& surface,
+    const std::shared_ptr<CryptoConfig>& cryptoConfig) override;
+
   void start() override;
 
   void stop() override;
@@ -143,6 +147,7 @@ private:
   static int64_t sampleTimeUs(const Microsoft::WRL::ComPtr<IMFSample>& sample);
 
   bool mConfigured = false;
+  bool mProtected = false;
   bool mInputDequeued = false;
   bool mInputEndOfStream = false;
   bool mOutputEndOfStream = false;
