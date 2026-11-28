@@ -2921,7 +2921,12 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
         for (int j = 0; j < ivSize; ++j) {
           iv.push_back(loadUInt8(data, field + static_cast<uint64_t>(j)));
         }
+        const bool hasSampleIv = !iv.empty();
         crypto->setIv(std::move(iv));
+        if (cbcs && !hasSampleIv && cencDescription != nullptr &&
+            !cencDescription->cencConstantIv.empty()) {
+          crypto->setIv(cencDescription->cencConstantIv);
+        }
         field += static_cast<uint64_t>(ivSize);
         const uint16_t subsampleCount = loadUInt16(data, field);
         field += 2;
