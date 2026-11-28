@@ -26,6 +26,7 @@
 #include <media/Format.h>
 
 #include <d3d11.h>
+#include <mfidl.h>
 #include <mfobjects.h>
 #include <wrl/client.h>
 
@@ -148,6 +149,8 @@ private:
 
   bool mConfigured = false;
   bool mProtected = false;
+  Microsoft::WRL::ComPtr<IMFInputTrustAuthority> mInputTrustAuthority;
+  Microsoft::WRL::ComPtr<IMFTransform> mDecrypter;
   bool mInputDequeued = false;
   bool mInputEndOfStream = false;
   bool mOutputEndOfStream = false;

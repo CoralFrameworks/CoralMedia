@@ -226,6 +226,16 @@ bool WmfVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   const std::shared_ptr<CryptoConfig>& cryptoConfig) {
   if (cryptoConfig != nullptr) {
     mProtected = true;
+    const auto native = std::dynamic_pointer_cast<NativeCryptoConfig>(cryptoConfig);
+    if (native != nullptr && native->nativeTrustedInput() != nullptr) {
+      auto* trusted = static_cast<IMFTrustedInput*>(native->nativeTrustedInput());
+      if (SUCCEEDED(trusted->GetInputTrustAuthority(0, IID_IMFInputTrustAuthority,
+              reinterpret_cast<IUnknown**>(mInputTrustAuthority.GetAddressOf()))) &&
+          mInputTrustAuthority != nullptr) {
+        mInputTrustAuthority->GetDecrypter(IID_IMFTransform,
+            reinterpret_cast<void**>(mDecrypter.GetAddressOf()));
+      }
+    }
     MINILOG_ERROR("protected video decoding is not implemented by the WMF transform decoder");
     return false;
   }
