@@ -1317,8 +1317,7 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
         int ivSize = 8;
         const SampleDescription* cencDescription = track.sampleDescriptions.empty()
             ? nullptr : &track.sampleDescriptions[0];
-        if (!track.sampleDescriptions.empty() && track.sampleDescriptions[0].encrypted &&
-            track.sampleDescriptions[0].cencIvSize > 0) {
+        if (!track.sampleDescriptions.empty() && track.sampleDescriptions[0].encrypted) {
           ivSize = track.sampleDescriptions[0].cencIvSize;
         }
         const uint32_t sampleCount = std::min<uint32_t>(loadUInt32(data, box.payloadOffset + 4), 100000);
@@ -1341,8 +1340,9 @@ void AVMp4Extractor::parseStbl(AVDataBuffer& data, const uint64_t offset, const 
           for (int j = 0; j < ivSize; ++j) {
             iv.push_back(loadUInt8(data, field + static_cast<uint64_t>(j)));
           }
+          const bool hasSampleIv = !iv.empty();
           crypto->setIv(std::move(iv));
-          if (cbcs && iv.empty() && cencDescription != nullptr &&
+          if (cbcs && !hasSampleIv && cencDescription != nullptr &&
               !cencDescription->cencConstantIv.empty()) {
             crypto->setIv(cencDescription->cencConstantIv);
           }
@@ -2893,7 +2893,7 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
   if (descriptionIndex > 0 && descriptionIndex <= track->sampleDescriptions.size()) {
     const auto& description = track->sampleDescriptions[descriptionIndex - 1];
     cencDescription = &description;
-    if (description.encrypted && description.cencIvSize > 0) {
+    if (description.encrypted) {
       ivSize = description.cencIvSize;
     }
   }
