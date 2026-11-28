@@ -78,24 +78,15 @@ public:
   virtual bool isSupportedCodec(VideoCodecType formatType, bool decoder) = 0;
 
   /**
-   * Creates a new VideoDecoder
+   * Creates a new VideoDecoder.
+   *
+   * @param secure True when the decoder must consume a platform CryptoConfig. A factory that has no
+   *               protected decoder returns null instead of a decoder that would read ciphertext as
+   *               clear samples.
    */
   virtual std::unique_ptr<VideoDecoder>
-  createVideoDecoder(VideoCodecType formatType, CodecManufacturer manufacturer) = 0;
-
-  /** Whether a platform-protected decoder is required for the crypto config. */
-  virtual bool requiresSecureDecoder(VideoCodecType formatType) {
-    static_cast<void>(formatType);
-    return false;
-  }
-
-  /** Creates a decoder that can consume a platform CryptoConfig, or null. */
-  virtual std::unique_ptr<VideoDecoder>
-  createSecureVideoDecoder(VideoCodecType formatType, CodecManufacturer manufacturer) {
-    static_cast<void>(formatType);
-    static_cast<void>(manufacturer);
-    return nullptr;
-  }
+  createVideoDecoder(VideoCodecType formatType, CodecManufacturer manufacturer,
+      bool secure = false) = 0;
 
   /**
    * Creates a new VideoEncoder

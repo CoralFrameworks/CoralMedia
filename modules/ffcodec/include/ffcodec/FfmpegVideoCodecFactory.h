@@ -30,10 +30,8 @@ public:
   bool isSupportedCodec(VideoCodecType codecType, bool decoder) override;
 
   std::unique_ptr<VideoDecoder>
-  createVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer) override;
-
-  std::unique_ptr<VideoDecoder>
-  createSecureVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer) override;
+  createVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer,
+      bool secure) override;
 
   std::unique_ptr<VideoEncoder>
   createVideoEncoder(VideoCodecType codecType, CodecManufacturer manufacturer,

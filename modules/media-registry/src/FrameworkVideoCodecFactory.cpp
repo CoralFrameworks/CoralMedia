@@ -178,36 +178,31 @@ bool FrameworkVideoCodecFactory::isSupportedCodec(VideoCodecType codecType, bool
   return false;
 }
 
-bool FrameworkVideoCodecFactory::requiresSecureDecoder(const VideoCodecType codecType) {
-  return builtinFactory->requiresSecureDecoder(codecType);
-}
-
 std::unique_ptr<VideoDecoder>
-FrameworkVideoCodecFactory::createSecureVideoDecoder(const VideoCodecType codecType,
-    const CodecManufacturer manufacturer) {
-  return builtinFactory->createSecureVideoDecoder(codecType, manufacturer);
-}
-std::unique_ptr<VideoDecoder>
-FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType, const CodecManufacturer manufacturer) {
+FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
+    const CodecManufacturer manufacturer, const bool secure) {
+  if (secure) {
+    return builtinFactory->createVideoDecoder(codecType, manufacturer, true);
+  }
   const bool forceSoftware = std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr;
   if (forceSoftware && softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
-    return softwareFactory->createVideoDecoder(codecType, manufacturer);
+    return softwareFactory->createVideoDecoder(codecType, manufacturer, false);
   }
   if (!std::getenv("CORAL_FORCE_WMF_VIDEO") &&
       codecType == VideoCodecType::kVideoCodecTypeH264 && softwareFactory &&
       softwareFactory->isSupportedCodec(codecType, true)) {
-    return softwareFactory->createVideoDecoder(codecType, manufacturer);
+    return softwareFactory->createVideoDecoder(codecType, manufacturer, false);
   }
   std::unique_ptr<VideoDecoder> primary = nullptr;
   if (builtinFactory->isSupportedCodec(codecType, true)) {
-    primary = builtinFactory->createVideoDecoder(codecType, manufacturer);
+    primary = builtinFactory->createVideoDecoder(codecType, manufacturer, false);
   }
   if (std::getenv("CORAL_FORCE_WMF_VIDEO") && primary != nullptr) {
     return primary;
   }
   std::unique_ptr<VideoDecoder> secondary = nullptr;
   if (softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
-    secondary = softwareFactory->createVideoDecoder(codecType, manufacturer);
+    secondary = softwareFactory->createVideoDecoder(codecType, manufacturer, false);
   }
   if (primary != nullptr && secondary != nullptr) {
     return std::make_unique<FallbackVideoDecoder>(std::move(primary), std::move(secondary));

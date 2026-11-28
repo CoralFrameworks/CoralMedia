@@ -29,16 +29,15 @@ bool FfmpegVideoCodecFactory::isSupportedCodec(const VideoCodecType codecType, b
   return codecType != VideoCodecType::kVideoCodecTypeInvalid;
 }
 
-std::unique_ptr<VideoDecoder> FfmpegVideoCodecFactory::createSecureVideoDecoder(
-    const VideoCodecType codecType, const CodecManufacturer manufacturer) {
-  auto platform = CreateBuiltinVideoCodecFactory();
-  return platform != nullptr
-      ? platform->createSecureVideoDecoder(codecType, manufacturer)
-      : nullptr;
-}
-
 std::unique_ptr<VideoDecoder>
-FfmpegVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType, const CodecManufacturer manufacturer) {
+FfmpegVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
+    const CodecManufacturer manufacturer, const bool secure) {
+  if (secure) {
+    auto platform = CreateBuiltinVideoCodecFactory();
+    return platform != nullptr
+        ? platform->createVideoDecoder(codecType, manufacturer, true)
+        : nullptr;
+  }
   if (!isSupportedCodec(codecType, true)) {
     return {};
   }
