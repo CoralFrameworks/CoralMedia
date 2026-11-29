@@ -67,7 +67,9 @@ constexpr int kStreamTypeMpegAudio = 0x03;
 constexpr int kStreamTypeMpegAudioLsf = 0x04;
 constexpr int kStreamTypeAacAdts = 0x0F;
 constexpr int kStreamTypeH264 = 0x1B;
+constexpr int kStreamTypeH264SampleAes = 0xDB;
 constexpr int kStreamTypeH265 = 0x24;
+constexpr int kStreamTypeAacAdtsSampleAes = 0xCF;
 constexpr int kStreamTypeAc3 = 0x81;
 constexpr int kStreamTypeEac3 = 0x87;
 /** A SCTE-35 splice information section carried as its own PES stream. */
@@ -99,8 +101,10 @@ bool isSupportedStreamType(const int streamType) {
     case kStreamTypeMpeg1Video:
     case kStreamTypeMpeg2Video:
     case kStreamTypeH264:
+    case kStreamTypeH264SampleAes:
     case kStreamTypeH265:
     case kStreamTypeAacAdts:
+    case kStreamTypeAacAdtsSampleAes:
     case kStreamTypeMpegAudio:
     case kStreamTypeMpegAudioLsf:
     case kStreamTypeScte35: {
@@ -118,10 +122,12 @@ MediaType mediaTypeForStreamType(const int streamType) {
     case kStreamTypeMpeg1Video:
     case kStreamTypeMpeg2Video:
     case kStreamTypeH264:
+    case kStreamTypeH264SampleAes:
     case kStreamTypeH265: {
       return MediaType::kMediaTypeVideo;
     }
     case kStreamTypeAacAdts:
+    case kStreamTypeAacAdtsSampleAes:
     case kStreamTypeMpegAudio:
     case kStreamTypeMpegAudioLsf: {
       return MediaType::kMediaTypeAudio;
@@ -770,7 +776,8 @@ void AVTsExtractor::createStream(const int pid, const int streamType) {
     format->setSubsampleOffsetUs(0);
     stream.output->format(format);
   }
-  if (streamType == kStreamTypeH264 || streamType == kStreamTypeH265) {
+  if (streamType == kStreamTypeH264 || streamType == kStreamTypeH264SampleAes ||
+      streamType == kStreamTypeH265) {
     // The caption track is declared with the others, before endTracks(), and receives a sample only
     // when an access unit carries SEI caption data.
     ensureCaptionTrack(stream);
@@ -945,7 +952,8 @@ void AVTsExtractor::processPes(Stream& stream) {
       consumeMpeg2(stream, body, bodySize, timeUs);
       break;
     }
-    case kStreamTypeH264: {
+    case kStreamTypeH264:
+    case kStreamTypeH264SampleAes: {
       appendH264Pes(stream, body, bodySize, timeUs);
       break;
     }
@@ -953,7 +961,8 @@ void AVTsExtractor::processPes(Stream& stream) {
       consumeH265(stream, body, bodySize, timeUs);
       break;
     }
-    case kStreamTypeAacAdts: {
+    case kStreamTypeAacAdts:
+    case kStreamTypeAacAdtsSampleAes: {
       consumeAdts(stream, body, bodySize, timeUs);
       break;
     }
@@ -1535,7 +1544,8 @@ void AVTsExtractor::finish(AVExtractorInput& input) {
     if (entry.second.pesActive) {
       processPes(entry.second);
     }
-    if (entry.second.streamType == kStreamTypeH264) {
+    if (entry.second.streamType == kStreamTypeH264 ||
+        entry.second.streamType == kStreamTypeH264SampleAes) {
       flushH264(entry.second);
     }
     if (entry.second.pendingKeyframeData != nullptr) {
