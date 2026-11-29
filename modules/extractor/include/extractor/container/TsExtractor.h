@@ -123,6 +123,13 @@ private:
     int64_t pendingKeyframeTimeUs = Definitions::kTimeUnset;
     uint32_t pendingKeyframeFlags = 0;
 
+    /**
+     * H.264 PES packets are not necessarily aligned with access units: a frame can continue across
+     * several PES packets. Keep the bytes that have not yet reached the next AUD here.
+     */
+    std::vector<uint8_t> h264Pending;
+    int64_t h264PendingTimeUs = Definitions::kTimeUnset;
+
     /** The parameter sets of an H.264 or H.265 stream. */
     std::vector<uint8_t> sps;
     std::vector<uint8_t> pps;
@@ -181,8 +188,14 @@ private:
   /** Parses the PES packet of a stream that is complete and consumes its body. */
   void processPes(Stream& stream);
 
-  /** Consumes the body of an H.264 PES packet. */
+  /** Appends an H.264 PES body and consumes the access units that are complete. */
+  void appendH264Pes(Stream& stream, const uint8_t* data, size_t size, int64_t timeUs);
+
+  /** Consumes the body of one or more complete H.264 access units. */
   void consumeH264(Stream& stream, const uint8_t* data, size_t size, int64_t timeUs);
+
+  /** Emits the access unit left in the H.264 pending buffer at the end of the input. */
+  void flushH264(Stream& stream);
 
   /** Consumes the body of an MPEG-1/MPEG-2 video PES packet. */
   void consumeMpeg2(Stream& stream, const uint8_t* data, size_t size, int64_t timeUs);

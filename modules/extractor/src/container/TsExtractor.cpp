@@ -946,7 +946,7 @@ void AVTsExtractor::processPes(Stream& stream) {
       break;
     }
     case kStreamTypeH264: {
-      consumeH264(stream, body, bodySize, timeUs);
+      appendH264Pes(stream, body, bodySize, timeUs);
       break;
     }
     case kStreamTypeH265: {
@@ -1200,6 +1200,50 @@ void AVTsExtractor::consumeMpeg2(Stream& stream, const uint8_t* data, const size
   emitSampleBuffer(stream, std::move(buffer), size, timeUs, keyFrame ? AVSample::kFlagKeyFrame : AVSample::kFlagNone);
 }
 
+void AVTsExtractor::appendH264Pes(Stream& stream, const uint8_t* data, const size_t size,
+    const int64_t timeUs) {
+  if (size == 0) {
+    return;
+  }
+  if (stream.h264Pending.empty()) {
+    stream.h264PendingTimeUs = timeUs;
+  }
+  stream.h264Pending.insert(stream.h264Pending.end(), data, data + size);
+
+  // An access unit ends at the next AUD. Only emit bytes before the last AUD: the last one may still
+  // be continued by the next PES packet, which is exactly what happens in the Apple test stream.
+  const std::vector<NalUnit> units = findNalUnits(stream.h264Pending.data(), stream.h264Pending.size());
+  size_t emitEnd = 0;
+  int audCount = 0;
+  for (const NalUnit& unit : units) {
+    if ((unit.type & 0x1F) == 9) {
+      ++audCount;
+      emitEnd = unit.prefixOffset;
+    }
+  }
+  // The prefix before the first AUD may contain SPS/PPS. Do not emit it on its own: wait until the
+  // second AUD proves that the first access unit is complete.
+  if (audCount < 2 || emitEnd == 0) {
+    return;
+  }
+  std::vector<uint8_t> complete(stream.h264Pending.begin(),
+      stream.h264Pending.begin() + static_cast<std::ptrdiff_t>(emitEnd));
+  consumeH264(stream, complete.data(), complete.size(), stream.h264PendingTimeUs);
+  stream.h264Pending.erase(stream.h264Pending.begin(),
+      stream.h264Pending.begin() + static_cast<std::ptrdiff_t>(emitEnd));
+  stream.h264PendingTimeUs = timeUs;
+}
+
+void AVTsExtractor::flushH264(Stream& stream) {
+  if (stream.h264Pending.empty()) {
+    return;
+  }
+  consumeH264(stream, stream.h264Pending.data(), stream.h264Pending.size(),
+      stream.h264PendingTimeUs);
+  stream.h264Pending.clear();
+  stream.h264PendingTimeUs = Definitions::kTimeUnset;
+}
+
 void AVTsExtractor::consumeH264(Stream& stream, const uint8_t* data, const size_t size, const int64_t timeUs) {
   const std::vector<NalUnit> units = findNalUnits(data, size);
   size_t accessUnitStart = 0;
@@ -1449,6 +1493,8 @@ void AVTsExtractor::resetParserState(const bool resetTimestampAdjuster, const in
     stream.pesStartPosition = -1;
     stream.pesExpectedSize = -1;
     stream.pesTimeUs = Definitions::kTimeUnset;
+    stream.h264Pending.clear();
+    stream.h264PendingTimeUs = Definitions::kTimeUnset;
     stream.lastSampleTimeUs = Definitions::kTimeUnset;
     stream.hasEmittedSample = false;
     stream.pendingKeyframeData.reset();
@@ -1488,6 +1534,9 @@ void AVTsExtractor::finish(AVExtractorInput& input) {
   for (auto& entry: streams_) {
     if (entry.second.pesActive) {
       processPes(entry.second);
+    }
+    if (entry.second.streamType == kStreamTypeH264) {
+      flushH264(entry.second);
     }
     if (entry.second.pendingKeyframeData != nullptr) {
       // A seek beyond the last key frame of the stream still delivers the last key frame, which
