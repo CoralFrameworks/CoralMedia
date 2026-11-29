@@ -236,10 +236,27 @@ bool parseAvcSps(const std::vector<uint8_t>& sps, int& outWidth, int& outHeight,
   outProfile = sps[1];
   outCompatibility = sps[2];
   outLevel = sps[3];
-  auto buffer = std::make_shared<AVDataBuffer>(sps);
+  // The SPS NAL payload uses emulation-prevention bytes (00 00 03). The bit reader consumes the
+  // RBSP, not the escaped NAL bytes; feeding it the escaped bytes shifts every field after the first
+  // 00 00 03 and produces a bogus size. This is profile-independent, but Main-profile SPSs from
+  // several encoders carry the escape earlier than the High-profile streams used by the local
+  // fixtures, which made the HLS TS path look like a decoder bug.
+  std::vector<uint8_t> rbsp;
+  rbsp.reserve(sps.size());
+  for (size_t i = 0; i < sps.size(); ++i) {
+    if (i + 2 < sps.size() && sps[i] == 0 && sps[i + 1] == 0 && sps[i + 2] == 3) {
+      rbsp.push_back(0);
+      rbsp.push_back(0);
+      i += 2;
+      continue;
+    }
+    rbsp.push_back(sps[i]);
+  }
+  auto buffer = std::make_shared<AVDataBuffer>(rbsp);
   AVBitReader reader(buffer);
   reader.skipBits(32);
   int chromaFormatIdc = 1;
+  static_cast<void>(readUe(reader)); // seq_parameter_set_id
   const int profileIdc = sps[1];
   const bool highProfile = profileIdc == 100 || profileIdc == 110 || profileIdc == 122 ||
                            profileIdc == 244 || profileIdc == 44 || profileIdc == 83 ||
