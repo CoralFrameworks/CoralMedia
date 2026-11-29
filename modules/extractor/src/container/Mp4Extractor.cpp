@@ -2904,9 +2904,22 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
     if (!box.valid) {
       break;
     }
-    if (box.type == kSenc && box.payloadSize >= 8) {
-      const uint32_t sampleCount = loadUInt32(data, box.payloadOffset + 4);
-      uint64_t field = box.payloadOffset + 8;
+    bool piffSenc = false;
+    if (box.type == kUuid && box.payloadSize >= 24) {
+      const uint64_t p = box.payloadOffset;
+      piffSenc = loadUInt8(data, p + 0) == 0xA2 && loadUInt8(data, p + 1) == 0x39 &&
+          loadUInt8(data, p + 2) == 0x4F && loadUInt8(data, p + 3) == 0x52 &&
+          loadUInt8(data, p + 4) == 0x5A && loadUInt8(data, p + 5) == 0x9B &&
+          loadUInt8(data, p + 6) == 0x4F && loadUInt8(data, p + 7) == 0x14 &&
+          loadUInt8(data, p + 8) == 0xA2 && loadUInt8(data, p + 9) == 0x44 &&
+          loadUInt8(data, p + 10) == 0x6C && loadUInt8(data, p + 11) == 0x42 &&
+          loadUInt8(data, p + 12) == 0x7C && loadUInt8(data, p + 13) == 0x64 &&
+          loadUInt8(data, p + 14) == 0x8D && loadUInt8(data, p + 15) == 0xF4;
+    }
+    if ((box.type == kSenc || piffSenc) && box.payloadSize >= 8) {
+      const uint64_t sencPayload = piffSenc ? box.payloadOffset + 16 : box.payloadOffset;
+      const uint32_t sampleCount = loadUInt32(data, sencPayload + 4);
+      uint64_t field = sencPayload + 8;
       for (uint32_t i = 0; i < sampleCount && field + ivSize + 2 <= end; ++i) {
         auto crypto = std::make_shared<CryptoInfo>();
         const bool cbcs = cencDescription != nullptr &&
