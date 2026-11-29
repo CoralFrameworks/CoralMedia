@@ -3043,9 +3043,9 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
           if (hasCompositionOffsets) {
             const int32_t raw = loadInt32(data, field);
             field += 4;
-            compositionOffset =
-              version == 0 ? static_cast<int64_t>(static_cast<uint32_t>(raw))
-                           : static_cast<int64_t>(raw);
+            // SmoothStreaming writes signed composition offsets even in a version-0 trun;
+            // treating the raw value as unsigned produces timestamps far outside the fragment.
+            compositionOffset = static_cast<int64_t>(raw);
           }
           if (i == 0 && hasFirstSampleFlags) {
             sampleFlags = firstSampleFlags;
