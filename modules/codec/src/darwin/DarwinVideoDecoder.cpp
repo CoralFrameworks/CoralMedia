@@ -367,7 +367,7 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
                                  OSStatus* outStatus) {
     const auto attributes = createDestinationImageBufferAttributes(hardwareFormat);
     if (attributes == nullptr) {
-      *outStatus = paramErr;
+      *outStatus = kVTParameterErr;
       return;
     }
     mSession = nullptr;
