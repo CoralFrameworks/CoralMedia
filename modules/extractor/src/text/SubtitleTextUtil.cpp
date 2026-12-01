@@ -17,12 +17,12 @@
 #include "SubtitleTextUtil.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <functional>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <utility>
 
 #include <zlib.h>
@@ -65,7 +65,7 @@ int64_t fractionToMicros(const uint64_t fraction, const size_t digits) {
   return static_cast<int64_t>(fraction) * 1000000 / scale;
 }
 
-} // namespace
+} // namespace anonymous
 
 Reader::Reader(const uint8_t* data, const size_t size)
   : mData(data),
@@ -260,35 +260,28 @@ bool parseInteger(const std::string_view value, int64_t& out) {
   return true;
 }
 
+/**
+ * Floating-point `std::from_chars` is a C++17 feature that several standard libraries did not
+ * implement until much later: libc++ gained it in LLVM 20, and Apple's SDK marks it unavailable
+ * for older deployment targets. Subtitle parsing is not a hot path, so a classic-locale stream
+ * gives the same locale-independent decimal parsing everywhere without depending on that overload.
+ */
 bool parseFloat(const std::string_view value, float& out) {
   if (value.empty()) {
     return false;
   }
-#if defined(__APPLE__)
-  // Floating point `std::from_chars` was introduced in the iOS 26 / macOS 26 SDKs, so the Apple
-  // build would otherwise require a deployment target the rest of the framework does not. The
-  // parser is only used for a decimal number of a subtitle document, which `strtof` parses with
-  // the same range checks.
-  const std::string text(value);
-  char* end = nullptr;
-  errno = 0;
-  const float parsed = std::strtof(text.c_str(), &end);
-  if (end != text.c_str() + text.size() || errno == ERANGE || !std::isfinite(parsed)) {
-    return false;
-  }
-  out = parsed;
-  return true;
-#else
+
+  std::istringstream stream{ std::string(value) };
+  stream.imbue(std::locale::classic());
+  stream >> std::noskipws;
+
   float parsed = 0.0f;
-  const char* begin = value.data();
-  const char* end = begin + value.size();
-  const auto result = std::from_chars(begin, end, parsed);
-  if (result.ec != std::errc() || result.ptr != end || !std::isfinite(parsed)) {
+  stream >> parsed;
+  if (!stream || !stream.eof() || !std::isfinite(parsed)) {
     return false;
   }
   out = parsed;
   return true;
-#endif
 }
 
 bool parseWebvttTimestamp(const std::string_view value, int64_t& outUs) {
