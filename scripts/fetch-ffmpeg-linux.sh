@@ -41,7 +41,9 @@ if [[ ! -f "${PACKAGE_DIR}/cmake/FFmpegConfig.cmake" ]]; then
   if [[ "${FFMPEG_SKIP_CHECKSUM:-0}" != "1" && -z "${FFMPEG_PACKAGE_URL:-}" ]]; then
     if curl -fsSL --retry 3 -o "${DEST}/${ARCHIVE}.sha256" \
         "${URL}.sha256"; then
-      (cd "${DEST}" && sha256sum -c "${ARCHIVE}.sha256")
+      # Verification output goes to stderr: stdout is the directory the caller captures, and mixing a
+      # `...: OK` line into it breaks every `package=$(./scripts/fetch-ffmpeg-linux.sh)` caller.
+      (cd "${DEST}" && sha256sum -c "${ARCHIVE}.sha256") >&2
     else
       echo "==> no .sha256 next to the asset, continuing without it" >&2
     fi
