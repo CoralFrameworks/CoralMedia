@@ -96,7 +96,9 @@ third_party/ffmpeg/
   cmake/FFmpegConfig.cmake    the FFmpeg::ffmpeg imported target
 ```
 
-The Linux package is vendored in this repository. `scripts/fetch-ffmpeg-linux.sh` downloads the
+The three package trees in this repository are the assets of the `v9.1` release, byte for byte, so a
+standalone build links the same binaries that CI validates and a user downloads.
+`scripts/fetch-ffmpeg-linux.sh` downloads the
 package from the FfmpegBuilder release (or accepts `CORAL_FFMPEG_DIR` / `FFMPEG_PACKAGE_URL`), verifies
 its checksum and prints the directory to pass as `CORAL_FFMPEG_DIR`; it is what CI uses, so a broken
 release asset fails here first:
