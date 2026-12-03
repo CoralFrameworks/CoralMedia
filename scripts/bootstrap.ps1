@@ -61,7 +61,12 @@ function Fetch-Submodule {
     $gitEntry = Join-Path $fullPath '.git'
 
     if ((Test-Path $fullPath) -and -not (Test-Path $gitEntry)) {
-        if ($Force) {
+        # A fresh clone leaves an empty directory for every submodule path; there is nothing to keep.
+        $entries = @(Get-ChildItem -Force -LiteralPath $fullPath -ErrorAction SilentlyContinue)
+        if ($entries.Count -eq 0) {
+            Remove-Item -LiteralPath $fullPath -Force
+        }
+        elseif ($Force) {
             Write-Step "Replacing $Path (it is not a Git checkout)"
             Remove-Item -LiteralPath $fullPath -Recurse -Force
         }

@@ -52,7 +52,10 @@ fetch_submodule() {
   path=$2
 
   if [ -e "$path" ] && [ ! -e "$path/.git" ]; then
-    if [ "$FORCE" -eq 1 ]; then
+    # A fresh clone leaves an empty directory for every submodule path; there is nothing to keep.
+    if [ -d "$path" ] && [ -z "$(ls -A "$path" 2>/dev/null)" ]; then
+      rmdir "$path"
+    elif [ "$FORCE" -eq 1 ]; then
       say "Replacing $path (it is not a Git checkout)"
       rm -rf "$path"
     else
