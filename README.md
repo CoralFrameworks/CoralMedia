@@ -97,8 +97,14 @@ third_party/ffmpeg/
 ```
 
 The Linux package is vendored in this repository. `scripts/fetch-ffmpeg-linux.sh` downloads the
-published package (or accepts `CORAL_FFMPEG_DIR` / `FFMPEG_PACKAGE_URL`) and prints the directory to
-pass as `CORAL_FFMPEG_DIR`; it is what CI uses to prove the artifact builds.
+package from the FfmpegBuilder release (or accepts `CORAL_FFMPEG_DIR` / `FFMPEG_PACKAGE_URL`), verifies
+its checksum and prints the directory to pass as `CORAL_FFMPEG_DIR`; it is what CI uses, so a broken
+release asset fails here first:
+
+```sh
+CORAL_FFMPEG_DIR="$(./scripts/fetch-ffmpeg-linux.sh)" \
+  cmake -S . -B build -DCORAL_SUPPORTS_FFMPEG=ON
+```
 
 The Linux shared libraries are LGPL-2.1-or-later and link `libdav1d.so.7` (the AV1 decoder). A program
 that ships them must put the package directory on `LD_LIBRARY_PATH` or install the libraries
