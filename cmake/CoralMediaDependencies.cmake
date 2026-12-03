@@ -100,7 +100,7 @@ endif ()
 # is resolved here but added after GoogleTest, so that this repository's bundled gtest wins over
 # CoralCore's copy (CoralCore's CMakeLists is guarded by `NOT TARGET gtest` too).
 set(_coral_core_dir "")
-if (NOT TARGET utils)
+if (NOT TARGET coral-core AND NOT TARGET utils)
   if (DEFINED CORAL_CORE_DIR AND EXISTS "${CORAL_CORE_DIR}/CMakeLists.txt")
     set(_coral_core_dir "${CORAL_CORE_DIR}")
   elseif (EXISTS "${CORALMEDIA_REPO_DIR}/external/CoralCore/CMakeLists.txt")
@@ -148,7 +148,7 @@ endif ()
 # ==================================================================================================
 # Adding CoralCore
 # ==================================================================================================
-if (NOT TARGET utils)
+if (NOT TARGET coral-core AND NOT TARGET utils)
   add_subdirectory("${_coral_core_dir}" "${CMAKE_BINARY_DIR}/coral-core")
 endif ()
 

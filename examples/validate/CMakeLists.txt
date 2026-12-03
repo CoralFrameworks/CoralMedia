@@ -8,14 +8,7 @@
 
 add_executable(coralmedia_validate main.cpp)
 
-target_link_libraries(coralmedia_validate PRIVATE
-    codec
-    datasource
-    extractor
-    media
-    muxer
-    minilog
-)
+target_link_libraries(coralmedia_validate PRIVATE coral-media minilog)
 
 if (MSVC)
   # The Windows codec headers include windows.h, whose min/max macros conflict with std::min/std::max.

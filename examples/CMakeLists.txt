@@ -44,3 +44,5 @@ endif ()
 enable_testing()
 
 add_subdirectory(validate)
+add_subdirectory(codec)
+add_subdirectory(extractor)
