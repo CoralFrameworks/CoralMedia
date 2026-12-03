@@ -46,13 +46,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Fetch the dependencies of a standalone checkout
-        run: |
-          # `-c` is a git-wide option: it has to precede the subcommand, otherwise `submodule`
-          # receives it and prints its usage.
-          git -c submodule.third_party/libz.update=checkout \
-              -c submodule.third_party/libyuv.update=checkout \
-              -c submodule.external/CoralCore.update=checkout \
-              submodule update --init --recursive
+        # The tool overrides `update = none` per submodule, which is what a standalone checkout needs;
+        # running it here also keeps it honest.
+        run: ./scripts/bootstrap.sh
 
       - name: Install build tools
         run: |
