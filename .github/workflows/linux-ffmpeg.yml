@@ -20,9 +20,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Fetch the dependencies of a standalone checkout
-        # The tool overrides `update = none` per submodule, which is what a standalone checkout needs;
-        # running it here also keeps it honest.
-        run: ./scripts/bootstrap.sh
+        # The tool overrides `update = none` per submodule, which is what a standalone checkout needs.
+        # `--force` makes the job deterministic: a runner is disposable, so whatever state a previous
+        # step (or a cached workspace) left behind is reset to the pinned commit instead of stopping
+        # the build.
+        run: ./scripts/bootstrap.sh --force
 
       - name: Install build tools
         run: |
