@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.19)
 set(TARGET ffcodec)
 set(PUBLIC_HDR_DIR ${CORAL_MEDIA_INCLUDE_DIR})
+# The module's private headers live beside its sources (`private/ffcodec/...`) and the sources include
+# them by that relative path, so the module directory is an include root of its own.
+set(PRIVATE_HDR_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================================================================================================
 # Sources and headers
@@ -46,10 +49,13 @@ set(PRIVATE_HDRS
 # Includes & target definition
 # ==================================================================================================
 include_directories(${PUBLIC_HDR_DIR})
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 add_library(${TARGET} OBJECT ${PRIVATE_HDRS} ${PUBLIC_HDRS} ${SRCS})
 
-target_include_directories(${TARGET} PUBLIC ${PUBLIC_HDR_DIR})
+# A public ffcodec header includes `private/ffcodec/FfmpegUtils.h`, so the module directory is part of
+# the public header closure: a consumer (media-registry, the tests) needs it on its include path.
+target_include_directories(${TARGET} PUBLIC ${PUBLIC_HDR_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(${TARGET} PROPERTIES FOLDER Libs)
 
 target_link_libraries(${TARGET} PUBLIC codec)
