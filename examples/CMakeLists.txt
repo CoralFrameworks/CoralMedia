@@ -17,7 +17,7 @@
 # demuxes and decodes it again. Pass `--input <file>` to also run the demux and decode stages on a
 # real media file, which is what a checkout with testdata/ should do.
 
-set(CORALMEDIA_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
+set(CORAL_MEDIA_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   # Standalone. Resolve the dependencies and add the framework the same way the application root does:
@@ -28,8 +28,8 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-  include("${CORALMEDIA_ROOT}/cmake/CoralBuild.cmake")
-  coral_apply_global_build_settings()
+  include("${CORAL_MEDIA_ROOT}/cmake/CoralBuild.cmake")
+  coral_media_global_build_settings()
 
   set(IS_HOST_PLATFORM TRUE)
 
@@ -37,8 +37,8 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   # this project does not need GoogleTest even when the shared third-party tree carries it.
   set(CORAL_BUILD_TESTS OFF CACHE BOOL "Build the CoralMedia tests" FORCE)
 
-  include("${CORALMEDIA_ROOT}/cmake/CoralMediaDependencies.cmake")
-  add_subdirectory("${CORALMEDIA_ROOT}" "${CMAKE_BINARY_DIR}/coral-media")
+  include("${CORAL_MEDIA_ROOT}/cmake/CoralMediaDependencies.cmake")
+  add_subdirectory("${CORAL_MEDIA_ROOT}" "${CMAKE_BINARY_DIR}/coral-media")
 endif ()
 
 enable_testing()

@@ -20,7 +20,7 @@
 # the two layouts apart:
 #
 #   standalone                         this repository is the top-level project
-#     external/CoralCore               the foundation framework: `utils` and `minilog`
+#     external/CoralCore               the foundation framework: `coral-core` and `minilog`
 #     third_party/libz                 zlib, for the compressed subtitle and PNG paths in extractor
 #     third_party/libyuv               colour conversion, for the FFmpeg codecs in ffcodec
 #     third_party/libgtest             the test suites
@@ -52,7 +52,7 @@
 
 include_guard(GLOBAL)
 
-get_filename_component(CORALMEDIA_REPO_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+get_filename_component(CORAL_MEDIA_REPO_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 # ==================================================================================================
 # Feature switches
@@ -88,8 +88,8 @@ endif ()
 # as a subproject the application has already added these targets, so the guards below skip every
 # bundled copy and the application's versions are the ones linked.
 if (NOT DEFINED CORAL_SHARED_THIRD_PARTY_DIR
-    AND EXISTS "${CORALMEDIA_REPO_DIR}/../../third_party/libgtest/coral/CMakeLists.txt")
-  set(CORAL_SHARED_THIRD_PARTY_DIR "${CORALMEDIA_REPO_DIR}/../../third_party")
+    AND EXISTS "${CORAL_MEDIA_REPO_DIR}/../../third_party/libgtest/coral/CMakeLists.txt")
+  set(CORAL_SHARED_THIRD_PARTY_DIR "${CORAL_MEDIA_REPO_DIR}/../../third_party")
 endif ()
 
 # ==================================================================================================
@@ -100,16 +100,16 @@ endif ()
 # is resolved here but added after GoogleTest, so that this repository's bundled gtest wins over
 # CoralCore's copy (CoralCore's CMakeLists is guarded by `NOT TARGET gtest` too).
 set(_coral_core_dir "")
-if (NOT TARGET coral-core AND NOT TARGET utils)
+if (NOT TARGET coral-core)
   if (DEFINED CORAL_CORE_DIR AND EXISTS "${CORAL_CORE_DIR}/CMakeLists.txt")
     set(_coral_core_dir "${CORAL_CORE_DIR}")
-  elseif (EXISTS "${CORALMEDIA_REPO_DIR}/external/CoralCore/CMakeLists.txt")
-    set(_coral_core_dir "${CORALMEDIA_REPO_DIR}/external/CoralCore")
-  elseif (EXISTS "${CORALMEDIA_REPO_DIR}/../CoralCore/CMakeLists.txt")
-    set(_coral_core_dir "${CORALMEDIA_REPO_DIR}/../CoralCore")
+  elseif (EXISTS "${CORAL_MEDIA_REPO_DIR}/external/CoralCore/CMakeLists.txt")
+    set(_coral_core_dir "${CORAL_MEDIA_REPO_DIR}/external/CoralCore")
+  elseif (EXISTS "${CORAL_MEDIA_REPO_DIR}/../CoralCore/CMakeLists.txt")
+    set(_coral_core_dir "${CORAL_MEDIA_REPO_DIR}/../CoralCore")
   else ()
     message(FATAL_ERROR
-        "CoralMedia needs CoralCore for its `utils` and `minilog` targets. Initialize the submodule "
+        "CoralMedia needs CoralCore for `coral-core` and `minilog`. Initialize the submodule "
         "with\n"
         "  git -c submodule.external/CoralCore.update=checkout submodule update --init --recursive "
         "external/CoralCore\n"
@@ -129,8 +129,8 @@ if (CORAL_BUILD_TESTS AND NOT TARGET gtest)
     add_subdirectory("${CORAL_GTEST_DIR}" "${CMAKE_BINARY_DIR}/gtest")
   elseif (EXISTS "${CORAL_SHARED_THIRD_PARTY_DIR}/libgtest/coral/CMakeLists.txt")
     add_subdirectory("${CORAL_SHARED_THIRD_PARTY_DIR}/libgtest/coral" "${CMAKE_BINARY_DIR}/gtest")
-  elseif (EXISTS "${CORALMEDIA_REPO_DIR}/third_party/libgtest/coral/CMakeLists.txt")
-    add_subdirectory("${CORALMEDIA_REPO_DIR}/third_party/libgtest/coral" "${CMAKE_BINARY_DIR}/gtest")
+  elseif (EXISTS "${CORAL_MEDIA_REPO_DIR}/third_party/libgtest/coral/CMakeLists.txt")
+    add_subdirectory("${CORAL_MEDIA_REPO_DIR}/third_party/libgtest/coral" "${CMAKE_BINARY_DIR}/gtest")
   elseif (DEFINED _coral_core_dir AND EXISTS "${_coral_core_dir}/third_party/libgtest/coral/CMakeLists.txt")
     add_subdirectory("${_coral_core_dir}/third_party/libgtest/coral" "${CMAKE_BINARY_DIR}/gtest")
   endif ()
@@ -148,7 +148,7 @@ endif ()
 # ==================================================================================================
 # Adding CoralCore
 # ==================================================================================================
-if (NOT TARGET coral-core AND NOT TARGET utils)
+if (NOT TARGET coral-core)
   add_subdirectory("${_coral_core_dir}" "${CMAKE_BINARY_DIR}/coral-core")
 endif ()
 
@@ -160,8 +160,8 @@ endif ()
 if (NOT TARGET z)
   if (EXISTS "${CORAL_SHARED_THIRD_PARTY_DIR}/libz/coral/CMakeLists.txt")
     add_subdirectory("${CORAL_SHARED_THIRD_PARTY_DIR}/libz/coral" "${CMAKE_BINARY_DIR}/libz")
-  elseif (EXISTS "${CORALMEDIA_REPO_DIR}/third_party/libz/coral/CMakeLists.txt")
-    add_subdirectory("${CORALMEDIA_REPO_DIR}/third_party/libz/coral" "${CMAKE_BINARY_DIR}/libz")
+  elseif (EXISTS "${CORAL_MEDIA_REPO_DIR}/third_party/libz/coral/CMakeLists.txt")
+    add_subdirectory("${CORAL_MEDIA_REPO_DIR}/third_party/libz/coral" "${CMAKE_BINARY_DIR}/libz")
   endif ()
 
   if (NOT TARGET z)
@@ -185,9 +185,9 @@ if (CORAL_SUPPORTS_FFMPEG AND NOT TARGET yuv)
   if (EXISTS "${CORAL_SHARED_THIRD_PARTY_DIR}/libyuv/CMakeLists.txt")
     add_subdirectory("${CORAL_SHARED_THIRD_PARTY_DIR}/libyuv" "${CMAKE_BINARY_DIR}/libyuv")
     set(_coral_yuv_include "${CORAL_SHARED_THIRD_PARTY_DIR}/libyuv/include")
-  elseif (EXISTS "${CORALMEDIA_REPO_DIR}/third_party/libyuv/CMakeLists.txt")
-    add_subdirectory("${CORALMEDIA_REPO_DIR}/third_party/libyuv" "${CMAKE_BINARY_DIR}/libyuv")
-    set(_coral_yuv_include "${CORALMEDIA_REPO_DIR}/third_party/libyuv/include")
+  elseif (EXISTS "${CORAL_MEDIA_REPO_DIR}/third_party/libyuv/CMakeLists.txt")
+    add_subdirectory("${CORAL_MEDIA_REPO_DIR}/third_party/libyuv" "${CMAKE_BINARY_DIR}/libyuv")
+    set(_coral_yuv_include "${CORAL_MEDIA_REPO_DIR}/third_party/libyuv/include")
   endif ()
 
   if (NOT TARGET yuv)
@@ -203,8 +203,8 @@ endif ()
 # not the targets that link it. ffcodec includes <libyuv.h> in its own translation units, so the
 # directory has to be part of the target's usage requirements.
 if (CORAL_SUPPORTS_FFMPEG AND TARGET yuv)
-  if (EXISTS "${CORALMEDIA_REPO_DIR}/third_party/libyuv/include")
-    target_include_directories(yuv PUBLIC "${CORALMEDIA_REPO_DIR}/third_party/libyuv/include")
+  if (EXISTS "${CORAL_MEDIA_REPO_DIR}/third_party/libyuv/include")
+    target_include_directories(yuv PUBLIC "${CORAL_MEDIA_REPO_DIR}/third_party/libyuv/include")
   elseif (EXISTS "${CORAL_SHARED_THIRD_PARTY_DIR}/libyuv/include")
     target_include_directories(yuv PUBLIC "${CORAL_SHARED_THIRD_PARTY_DIR}/libyuv/include")
   endif ()
@@ -219,8 +219,8 @@ endif ()
 if (CORAL_SUPPORTS_FFMPEG AND NOT TARGET FFmpeg::ffmpeg)
   if (DEFINED CORAL_FFMPEG_DIR AND EXISTS "${CORAL_FFMPEG_DIR}/cmake/FFmpegConfig.cmake")
     include("${CORAL_FFMPEG_DIR}/cmake/FFmpegConfig.cmake")
-  elseif (EXISTS "${CORALMEDIA_REPO_DIR}/third_party/ffmpeg/cmake/FFmpegConfig.cmake")
-    include("${CORALMEDIA_REPO_DIR}/third_party/ffmpeg/cmake/FFmpegConfig.cmake")
+  elseif (EXISTS "${CORAL_MEDIA_REPO_DIR}/third_party/ffmpeg/cmake/FFmpegConfig.cmake")
+    include("${CORAL_MEDIA_REPO_DIR}/third_party/ffmpeg/cmake/FFmpegConfig.cmake")
   endif ()
 
   if (NOT TARGET FFmpeg::ffmpeg)
