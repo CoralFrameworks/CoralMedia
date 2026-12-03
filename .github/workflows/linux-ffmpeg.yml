@@ -1,45 +1,19 @@
 name: Linux FFmpeg
 
-# The Linux FFmpeg package ships in third_party/ffmpeg/linux (produced by CoralFrameworks/FfmpegBuilder).
-# This workflow rebuilds it from scratch on every run and builds CoralMedia against that artifact, so a
-# package that only looks right because of the committed copy still has to prove it can be produced.
+# CoralMedia builds against the FFmpeg package that CoralFrameworks/FfmpegBuilder publishes
+# (`releases/latest/download/ffmpeg-9.1-linux-x86_64.tar.gz`), which is also what a user of this
+# framework downloads. The package is vendored in third_party/ffmpeg/linux as well, but this job
+# deliberately fetches the release: a broken or renamed asset then fails here instead of in an
+# application that follows the documented script.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
-  ffmpeg-linux:
-    name: Build FFmpeg Linux package
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout FfmpegBuilder
-        uses: actions/checkout@v4
-        with:
-          repository: CoralFrameworks/FfmpegBuilder
-          path: ffmpeg-builder
-
-      - name: Install FFmpeg build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential nasm yasm pkg-config libdav1d-dev
-
-      - name: Build FFmpeg
-        working-directory: ffmpeg-builder
-        run: ./scripts/build-linux.sh
-
-      - name: Upload the Linux package
-        uses: actions/upload-artifact@v4
-        with:
-          name: ffmpeg-linux-9.1
-          path: |
-            ffmpeg-builder/dist/ffmpeg-9.1-linux-x86_64.tar.gz
-            ffmpeg-builder/dist/ffmpeg-9.1-linux-x86_64.tar.gz.sha256
-          if-no-files-found: error
-
   coralmedia-linux:
-    name: Build CoralMedia with the FFmpeg artifact
-    needs: ffmpeg-linux
+    name: Build CoralMedia against the released FFmpeg package
     runs-on: ubuntu-latest
     steps:
       - name: Checkout CoralMedia
@@ -55,16 +29,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build libdav1d-dev
 
-      - name: Download the FFmpeg artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ffmpeg-linux-9.1
-          path: ffmpeg-artifact
-
-      - name: Extract the FFmpeg package
+      - name: Fetch the published FFmpeg package
+        id: ffmpeg
         run: |
-          tar -xzf ffmpeg-artifact/ffmpeg-9.1-linux-x86_64.tar.gz -C ffmpeg-artifact
-          test -f ffmpeg-artifact/ffmpeg-9.1-linux-x86_64/cmake/FFmpegConfig.cmake
+          package="$(./scripts/fetch-ffmpeg-linux.sh)"
+          test -f "${package}/cmake/FFmpegConfig.cmake"
+          echo "dir=${package}" >> "$GITHUB_OUTPUT"
+          echo "FFmpeg package: ${package}"
 
       - name: Configure
         run: |
@@ -72,7 +43,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCORAL_SUPPORTS_FFMPEG=ON \
             -DCORAL_BUILD_TESTS=OFF \
-            -DCORAL_FFMPEG_DIR="${{ github.workspace }}/ffmpeg-artifact/ffmpeg-9.1-linux-x86_64"
+            -DCORAL_FFMPEG_DIR="${{ steps.ffmpeg.outputs.dir }}"
 
       - name: Build the FFmpeg codec module
         run: cmake --build build-ffmpeg --target ffcodec media-registry --parallel
