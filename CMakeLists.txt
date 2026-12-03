@@ -41,6 +41,52 @@ endif ()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# ==================================================================================================
+# Library type
+#
+# `CORAL_BUILD_LIBRARY_SHARED=ON` builds the framework as one shared object, `libcoral-media.so` /
+# `coral-media.dll` / `libcoral-media.dylib`, instead of one archive. The option has the same name,
+# default and meaning in every Coral framework, and a top-level project sets it once.
+# ==================================================================================================
+option(CORAL_BUILD_LIBRARY_SHARED
+    "Build the CoralMedia library as a shared library (libcoral-media.so / coral-media.dll)" OFF)
+
+if (CORAL_BUILD_LIBRARY_SHARED AND MSVC)
+  # A shared library needs *one* heap: with the static CRT every module gets its own, and a string built
+  # in the library and destroyed in the program trips the debug heap (`__acrt_first_block == header`).
+  set(USE_STATIC_CRT OFF CACHE BOOL "Link against the static runtime libraries." FORCE)
+  message(STATUS "CoralMedia: shared build; using the dynamic CRT (USE_STATIC_CRT forced OFF)")
+endif ()
+
+set(CORAL_MEDIA_LIBRARY_TYPE STATIC)
+if (CORAL_BUILD_LIBRARY_SHARED)
+  set(CORAL_MEDIA_LIBRARY_TYPE SHARED)
+  # Everything inside a shared object has to be position independent, including the static archives
+  # merged into it.
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  # Library artifacts go to `lib`, the programs that link them to `bin`.
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+  set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endif ()
+
+# Installs the framework library: every library artifact goes to `lib`, including the Windows DLL, so
+# the installed layout is one `bin` for programs and one `lib` for everything they load.
+function(coral_media_install target)
+  if (CORAL_BUILD_LIBRARY_SHARED)
+    if (DEFINED CORAL_VERSION AND NOT CORAL_VERSION STREQUAL "")
+      string(REGEX MATCH "^[0-9]+" major "${CORAL_VERSION}")
+      if (NOT major STREQUAL "")
+        set_target_properties(${target} PROPERTIES VERSION "${CORAL_VERSION}" SOVERSION "${major}")
+      endif ()
+    endif ()
+  endif ()
+  install(TARGETS ${target} ${ARGN}
+      RUNTIME DESTINATION lib
+      LIBRARY DESTINATION lib
+      ARCHIVE DESTINATION lib)
+endfunction()
+
 include(cmake/CoralBuild.cmake)
 coral_apply_global_build_settings()
 
@@ -92,6 +138,7 @@ if (NOT DEFINED CORAL_TEST_DATA_DIR)
   endif ()
 endif ()
 
+
 # ==================================================================================================
 # Dependencies
 # ==================================================================================================
@@ -100,7 +147,7 @@ endif ()
 # there adds nothing.
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/CoralMediaDependencies.cmake")
 
-if (NOT TARGET utils OR NOT TARGET z)
+if ((NOT TARGET coral-core AND NOT TARGET utils) OR NOT TARGET z)
   message(FATAL_ERROR
       "CoralMedia dependency targets are missing. Configure this repository standalone so that "
       "cmake/CoralMediaDependencies.cmake runs, or add CoralCore and the application's third-party "
@@ -112,22 +159,71 @@ endif ()
 # read this framework's own tree.
 set(EXTERNAL "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 
+# The one include root of the framework: every public header lives under it.
+set(CORAL_MEDIA_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
 # ==================================================================================================
 # Modules
 # ==================================================================================================
 # CoralMedia is data-only: it must not depend on CoralGraphics. The media data model stays usable by a
 # media-only consumer, which is why the modules are added one by one rather than from a list.
-add_subdirectory(modules/media)
-add_subdirectory(modules/datasource)
-add_subdirectory(modules/extractor)
-add_subdirectory(modules/codec)
-add_subdirectory(modules/muxer)
+add_subdirectory(src/media)
+add_subdirectory(src/datasource)
+add_subdirectory(src/extractor)
+add_subdirectory(src/codec)
+add_subdirectory(src/muxer)
 
 if (CORAL_SUPPORTS_FFMPEG)
-  add_subdirectory(modules/ffcodec)
+  add_subdirectory(src/ffcodec)
 endif ()
 
-add_subdirectory(modules/media-registry)
+add_subdirectory(src/media-registry)
+
+# ==================================================================================================
+# The framework library
+#
+# The modules are object libraries: their objects are merged into `coral-media` (or
+# `libcoral-media.so` when `CORAL_BUILD_LIBRARY_SHARED` is on), so a consumer links one name and the
+# archive is self-contained. The include root is published because the public headers of every module
+# live under it (`<coral/media/...>`, `<coral/codec/...>`).
+# ==================================================================================================
+set(CORAL_MEDIA_MODULES media datasource extractor codec muxer media-registry)
+if (CORAL_SUPPORTS_FFMPEG)
+  list(APPEND CORAL_MEDIA_MODULES ffcodec)
+endif ()
+
+add_library(coral-media ${CORAL_MEDIA_LIBRARY_TYPE} src/CoralMedia.cpp)
+target_include_directories(coral-media
+    PUBLIC $<BUILD_INTERFACE:${CORAL_MEDIA_INCLUDE_DIR}> $<INSTALL_INTERFACE:include>)
+# The public headers include <coral/utils/...> and <coral/core/...>, so the foundation has to reach every
+# consumer of this library, not only its own objects.
+target_link_libraries(coral-media PUBLIC coral-core)
+
+set_target_properties(coral-media PROPERTIES FOLDER Libs)
+
+foreach (_module ${CORAL_MEDIA_MODULES})
+  # BUILD_INTERFACE keeps the object libraries, their usage requirements and their link dependencies in
+  # the build tree while leaving the install interface clean: object libraries are not installed.
+  target_link_libraries(coral-media PRIVATE $<BUILD_INTERFACE:${_module}>)
+endforeach ()
+
+coral_media_install(coral-media)
+install(DIRECTORY ${CORAL_MEDIA_INCLUDE_DIR}/coral DESTINATION include
+    FILES_MATCHING PATTERN "*.h")
+
+# ==================================================================================================
+# Tests
+#
+# Each module keeps its suite next to it in tests/<module>; the root adds them because a module's
+# CMakeLists is only about the library it builds.
+# ==================================================================================================
+if (CORAL_BUILD_TESTS)
+  foreach (_module ${CORAL_MEDIA_MODULES})
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_module}/CMakeLists.txt")
+      add_subdirectory(tests/${_module})
+    endif ()
+  endforeach ()
+endif ()
 
 # ==================================================================================================
 # Examples

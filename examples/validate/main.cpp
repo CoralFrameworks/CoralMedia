@@ -30,19 +30,19 @@
  * codec and no input file) -- CTest treats 77 as skipped.
  */
 
-#include <codec/MediaCodecFactory.h>
-#include <codec/MediaMuxer.h>
+#include <coral/codec/MediaCodecFactory.h>
+#include <coral/codec/MediaMuxer.h>
 
-#include <datasource/DataSource.h>
-#include <extractor/DefaultExtractorsFactory.h>
-#include <extractor/Reader.h>
+#include <coral/datasource/DataSource.h>
+#include <coral/extractor/DefaultExtractorsFactory.h>
+#include <coral/extractor/Reader.h>
 
-#include <media/Format.h>
-#include <media/PixelBuffer.h>
-#include <media/Utilities.h>
+#include <coral/media/Format.h>
+#include <coral/media/PixelBuffer.h>
+#include <coral/media/Utilities.h>
 
-#include <muxer/Muxer.h>
-#include <muxer/MuxerFactory.h>
+#include <coral/muxer/Muxer.h>
+#include <coral/muxer/MuxerFactory.h>
 
 #include <algorithm>
 #include <cmath>
