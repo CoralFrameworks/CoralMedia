@@ -1,8 +1,8 @@
 name: Linux FFmpeg
 
-# The Linux FFmpeg package is a CI product of CoralFrameworks/FfmpegBuilder. The first job builds it
-# from that repository and uploads the archive; the second job consumes the artifact, so no shared
-# library, header or symlink of the package is checked into CoralMedia.
+# The Linux FFmpeg package ships in third_party/ffmpeg/linux (produced by CoralFrameworks/FfmpegBuilder).
+# This workflow rebuilds it from scratch on every run and builds CoralMedia against that artifact, so a
+# package that only looks right because of the committed copy still has to prove it can be produced.
 on:
   push:
     branches: [main]
@@ -47,10 +47,12 @@ jobs:
 
       - name: Fetch the dependencies of a standalone checkout
         run: |
-          git submodule update --init --recursive \
-            -c submodule.third_party/libz.update=checkout \
-            -c submodule.third_party/libyuv.update=checkout \
-            -c submodule.external/CoralCore.update=checkout
+          # `-c` is a git-wide option: it has to precede the subcommand, otherwise `submodule`
+          # receives it and prints its usage.
+          git -c submodule.third_party/libz.update=checkout \
+              -c submodule.third_party/libyuv.update=checkout \
+              -c submodule.external/CoralCore.update=checkout \
+              submodule update --init --recursive
 
       - name: Install build tools
         run: |
