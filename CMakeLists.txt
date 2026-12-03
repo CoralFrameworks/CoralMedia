@@ -88,15 +88,15 @@ function(coral_media_install target)
 endfunction()
 
 include(cmake/CoralBuild.cmake)
-coral_apply_global_build_settings()
+coral_media_global_build_settings()
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  set(CORALMEDIA_TOP_LEVEL ON)
+  set(CORAL_MEDIA_TOP_LEVEL ON)
 else ()
-  set(CORALMEDIA_TOP_LEVEL OFF)
+  set(CORAL_MEDIA_TOP_LEVEL OFF)
 endif ()
 
-if (CORALMEDIA_TOP_LEVEL)
+if (CORAL_MEDIA_TOP_LEVEL)
   if (NOT DEFINED IS_HOST_PLATFORM)
     set(IS_HOST_PLATFORM TRUE)
   endif ()
@@ -111,8 +111,8 @@ else ()
 endif ()
 # The module-level name mirrors the public one, and is forced so that changing the public switch in an
 # existing build tree takes effect on the next configure rather than being masked by the old cache entry.
-set(CORALMEDIA_BUILD_TESTS ${CORAL_BUILD_TESTS} CACHE BOOL "Build the CoralMedia tests" FORCE)
-set(CORAL_BUILD_TESTS ${CORALMEDIA_BUILD_TESTS})
+set(CORAL_MEDIA_BUILD_TESTS ${CORAL_BUILD_TESTS} CACHE BOOL "Build the CoralMedia tests" FORCE)
+set(CORAL_BUILD_TESTS ${CORAL_MEDIA_BUILD_TESTS})
 if (CORAL_BUILD_TESTS)
   enable_testing()
 endif ()
@@ -232,6 +232,6 @@ endif ()
 # decodes the tracks, so a standalone configure proves the four stages work in the tree that was just
 # built. The project is also configurable on its own (`cmake -S examples ...`); an application that
 # adds this framework as a subproject does not get example executables.
-if (CORALMEDIA_TOP_LEVEL)
+if (CORAL_MEDIA_TOP_LEVEL)
   add_subdirectory(examples)
 endif ()
