@@ -33,12 +33,45 @@
 
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <utility>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace coral {
 
 namespace {
+
+/**
+ * Opens @p path as UTF-8.
+ *
+ * The rest of CoralMedia addresses files by their UTF-8 path; the CRT's narrow `fopen` on Windows
+ * interprets that path in the process code page, so a non-ASCII name such as a Chinese directory
+ * would be looked up under mojibake and fail. Converting to UTF-16 first is the only way to make the
+ * Windows file APIs honour the bytes every caller actually produced. A malformed UTF-8 string keeps
+ * the old narrow behaviour instead of being rejected outright.
+ */
+std::FILE* openFile(const std::string& path) {
+#if defined(_WIN32)
+  if (path.empty()) return nullptr;
+  const auto length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(),
+    static_cast<int>(path.size()), nullptr, 0);
+  if (length <= 0) return std::fopen(path.c_str(), "rb");
+  std::wstring wide(static_cast<std::size_t>(length), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), static_cast<int>(path.size()),
+    wide.data(), length);
+  return _wfopen(wide.c_str(), L"rb");
+#else
+  return std::fopen(path.c_str(), "rb");
+#endif
+}
 
 /**
  * A small RAII wrapper around {@code std::FILE}, so that the file handle can never be leaked, not
@@ -123,7 +156,7 @@ AVFileDataSource::~AVFileDataSource() { close(); }
 bool AVFileDataSource::open(const std::string& uri) {
   close();
 
-  FileHandle file(std::fopen(uri.c_str(), "rb"));
+  FileHandle file(openFile(uri));
   if (!file.isValid()) {
     return false;
   }

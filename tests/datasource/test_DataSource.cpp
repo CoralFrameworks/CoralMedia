@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -167,6 +168,38 @@ TEST(AVFileDataSourceTest, ReadsTheBytesOfAFile) {
   EXPECT_EQ(-1, source.getLength());
   // Closing is idempotent, because a destructor calls it after a caller already did.
   source.close();
+}
+
+TEST(AVFileDataSourceTest, ReadsAFileWhosePathIsUtf8) {
+  const auto data = makePattern();
+  const std::filesystem::path directory =
+    std::filesystem::temp_directory_path() / "coral-file-中文目录";
+  const std::filesystem::path path = directory / "视频资源.bin";
+  std::error_code error;
+  std::filesystem::create_directories(directory, error);
+  ASSERT_FALSE(error) << error.message();
+
+  {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(file.good());
+    file.write(reinterpret_cast<const char*>(data.data()),
+      static_cast<std::streamsize>(data.size()));
+  }
+
+  const std::u8string utf8 = path.u8string();
+  const std::string uri(utf8.begin(), utf8.end());
+  AVFileDataSource source;
+  ASSERT_TRUE(source.open(uri)) << uri;
+  EXPECT_TRUE(source.isOpen());
+  EXPECT_EQ(uri, source.getUri());
+  EXPECT_EQ(static_cast<long>(data.size()), source.getLength());
+
+  std::vector<uint8_t> first(64);
+  ASSERT_EQ(64, source.readAt(0, first.data(), 0, first.size()));
+  EXPECT_TRUE(std::equal(first.begin(), first.end(), data.begin()));
+  source.close();
+
+  std::filesystem::remove_all(directory, error);
 }
 
 TEST(AVFileDataSourceTest, ReportsAnErrorWhenTheFileDoesNotExist) {
