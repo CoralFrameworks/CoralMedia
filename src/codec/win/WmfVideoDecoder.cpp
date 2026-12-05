@@ -416,7 +416,13 @@ bool WmfVideoDecoder::createInputMediaType() {
 }
 
 bool WmfVideoDecoder::negotiateOutputType(const bool allowAvailableTypes) {
-  const GUID preferredSubTypes[] = { MFVideoFormat_NV12, MFVideoFormat_IYUV };
+  // P010 is the native output of the hardware Main10 decoders. Request it before NV12 when a
+  // hardware surface is present: the 10-bit stream cannot be represented by the 8-bit NV12 type, and
+  // the sink's video processor knows how to convert P010 to the BGRA texture the graph imports.
+  std::vector<GUID> preferredSubTypes;
+  if (mHardwareSurface != nullptr) preferredSubTypes.push_back(MFVideoFormat_P010);
+  preferredSubTypes.push_back(MFVideoFormat_NV12);
+  preferredSubTypes.push_back(MFVideoFormat_IYUV);
 
   bool accepted = false;
   if (!allowAvailableTypes && mWidth > 0 && mHeight > 0) {
@@ -1002,7 +1008,9 @@ WmfVideoDecoder::createHardwareFrameBuffer(const Microsoft::WRL::ComPtr<IMFSampl
   // this slice with a later picture while the consumer still holds the frame. Keeping the texture alone
   // is not enough - that is the whole array, and it stays valid.
   auto frame = std::make_shared<WmfHardwarePixelBuffer>(this, sample, std::move(texture), subresource,
-    mWidth, mHeight, WmfHardwarePixelBuffer::TextureFormat::kNv12);
+    mWidth, mHeight,
+    mOutputSubType == MFVideoFormat_P010 ? WmfHardwarePixelBuffer::TextureFormat::kP010
+                                         : WmfHardwarePixelBuffer::TextureFormat::kNv12);
   frame->timeUs(sampleTimeUs(sample));
   mInputsSinceOutput = static_cast<int>(mPendingInputSamples.size());
   frame->setColorInfo(mOutputColorInfo);

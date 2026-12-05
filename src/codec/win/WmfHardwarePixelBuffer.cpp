@@ -35,7 +35,12 @@ WmfHardwarePixelBuffer::WmfHardwarePixelBuffer(Owner<AVPixelBuffer>* owner,
 }
 
 PixelFormat WmfHardwarePixelBuffer::getFormat() const {
-  return mFormat == TextureFormat::kNv12 ? PixelFormat::kFormatNV12 : PixelFormat::kFormatRGBA;
+  switch (mFormat) {
+    case TextureFormat::kP010: return PixelFormat::kFormatP010;
+    case TextureFormat::kRgba: return PixelFormat::kFormatRGBA;
+    case TextureFormat::kNv12:
+    default: return PixelFormat::kFormatNV12;
+  }
 }
 
 void* WmfHardwarePixelBuffer::getNativeTexture() const {

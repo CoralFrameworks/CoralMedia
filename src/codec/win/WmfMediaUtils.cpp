@@ -813,6 +813,11 @@ PixelFormat WmfMediaUtils::subtypeToPixelFormat(const GUID& subType) {
   if (subType == kVideoPixelNV12) {
     return PixelFormat::kFormatNV12;
   }
+  if (subType == MFVideoFormat_P010) {
+    // The hardware Main10 decoders expose their 10-bit output as P010; treating it as NV12 would
+    // sample the high bits of the luma as if they were chroma.
+    return PixelFormat::kFormatP010;
+  }
   if (subType == kVideoPixelRGB32 || subType == kVideoPixelARGB32) {
     return PixelFormat::kFormatRGBA;
   }
