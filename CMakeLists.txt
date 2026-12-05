@@ -168,6 +168,7 @@ set(CORAL_MEDIA_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # CoralMedia is data-only: it must not depend on CoralGraphics. The media data model stays usable by a
 # media-only consumer, which is why the modules are added one by one rather than from a list.
 add_subdirectory(src/media)
+add_subdirectory(src/executor)
 add_subdirectory(src/datasource)
 add_subdirectory(src/extractor)
 add_subdirectory(src/codec)
@@ -187,7 +188,7 @@ add_subdirectory(src/media-registry)
 # archive is self-contained. The include root is published because the public headers of every module
 # live under it (`<coral/media/...>`, `<coral/codec/...>`).
 # ==================================================================================================
-set(CORAL_MEDIA_MODULES media datasource extractor codec muxer media-registry)
+set(CORAL_MEDIA_MODULES media executor datasource extractor codec muxer media-registry)
 if (CORAL_SUPPORTS_FFMPEG)
   list(APPEND CORAL_MEDIA_MODULES ffcodec)
 endif ()

@@ -17,6 +17,7 @@ Everything is one library, `coral-media` (`libcoral-media.a` / `libcoral-media.s
 
 ```text
 include/coral/media/         value types, buffers and utilities shared by every module
+include/coral/executor/      asynchronous media task framework (lanes, quotas, child processes)
 include/coral/datasource/    byte sources (file, HTTP, custom)
 include/coral/extractor/     container demuxers
 include/coral/codec/         decoder and encoder interfaces
@@ -31,10 +32,48 @@ external/                    CoralCore, the foundation framework
 scripts/                     dependency bootstrap and FFmpeg package fetch
 ```
 
+## Async media executor
+
+The `executor` module is the asynchronous task framework for media work that does not fit a plain
+thread pool: transcodes that run for minutes, uploads that block on a socket, hardware encoders that
+need a GPU, and child processes such as ffmpeg. It provides four execution lanes (`compute`, `io`,
+`gpu`, `process`) with bounded prioritised queues and per-tenant fairness, an atomic resource quota
+for GPU units, process slots, memory and temp disk, cooperative cancellation, queue/execution/total
+timeouts, retries with backoff, a dead letter queue, a per-dependency circuit breaker, task-scoped
+temporary workspaces, an ffmpeg child-process wrapper, metrics/observers, and a runtime-configurable
+policy with an audit trail and rollback.
+
+```cpp
+#include <coral/executor/MediaExecutor.h>
+
+coral::MediaThreadPoolExecutor executor(coral::MediaExecutorConfig::defaults());
+
+auto spec = coral::MediaTaskSpec::create(coral::MediaTaskType::kTranscode)
+    .withTenant("acme")
+    .withPriority(coral::MediaTaskPriority::kHigh)
+    .withIdempotencyKey("asset-42/720p")
+    .withExecutionTimeout(std::chrono::minutes(10))
+    .withResources({.memoryBytes = 512ull << 20, .tempDiskBytes = 2ull << 30});
+
+auto handle = executor.submit(spec, [](coral::MediaTaskContext& context) {
+  auto& workspace = context.workspace();
+  // stream, decode, encode, spawn ffmpeg...
+  context.reportProgress(0.5, "transcoding");
+  return coral::MediaTaskResult::success();
+});
+handle.wait();
+```
+
+The module README, [src/executor/README.md](src/executor/README.md), documents the task model, the
+scheduling and rejection policies, the resource quota, the subprocess and workspace guarantees, the
+observability contract, the configuration rules, the shutdown modes and the testing strategy.
+
 ## Dependencies
 
 `coral-media` links `coral-core` (the foundation framework: logging, tasks, utilities) and the static
-`libz` and `libyuv`. The FFmpeg module, when enabled, is built against the prebuilt FFmpeg package.
+`libz` and `libyuv`. The executor module uses CoralCore's `coral/core/task/` primitives directly and
+links `minilog` for its structured log lines. The FFmpeg module, when enabled, is built against the
+prebuilt FFmpeg package.
 
 Every repository under `third_party/` and `external/` is a submodule declared `update = none`: in the
 application tree the parent project already provides them, so a recursive update must not download
@@ -57,6 +96,12 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+When a public or private header changes on a localized MSVC toolchain, rebuild cleanly:
+`cmake --build build --clean-first`, or delete the build directory. The compiler translates its
+include-tracking line to the system language, so Ninja can miss the header dependency and mix object
+files compiled against different revisions, which surfaces as a crash at run time rather than a
+compile error.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
