@@ -367,7 +367,7 @@ std::shared_ptr<MediaFormat> FfmpegExtractor::getTrackFormat(int index) {
 
 #ifndef NDEBUG
     MINILOG_DEBUG(
-        "codecpar{\n codec={}, tag={}, duration={}, time_base={ {}, {} }, format={}, bit_rate={}, sample_rate={}, channels={}, frame_size={} \n}",
+        "codecpar{{\n codec={}, tag={}, duration={}, time_base={{ {}, {} }}, format={}, bit_rate={}, sample_rate={}, channels={}, frame_size={} \n}}",
         avcodec_get_name(codecpar->codec_id),
         codecpar->codec_tag,
         stream->duration,
@@ -452,7 +452,7 @@ std::shared_ptr<MediaFormat> FfmpegExtractor::getTrackFormat(int index) {
     format->setFrameRate(frameRate);
 #ifndef NDEBUG
     MINILOG_DEBUG(
-        "codecpar {\n id={}, tag=, , time_base={ {}, {} }, format={}, bit_rate={}, frame_rate={}, width={}, height={}",
+        "codecpar {{\n id={}, tag={}, time_base={{ {}, {} }}, format={}, bit_rate={}, frame_rate={}, width={}, height={}\n}}",
         avcodec_get_name(codecpar->codec_id),
         codecpar->codec_tag,
         stream->time_base.num,
