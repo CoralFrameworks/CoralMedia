@@ -39,11 +39,19 @@ namespace {
 /** The capacity of the input buffer when the format does not name a maximum input size. */
 constexpr int DEFAULT_MAX_INPUT_SIZE = 2 * 1024 * 1024;
 
-/** The number of decoded frames that are taken out of the session and held at most. */
-constexpr size_t MAX_PENDING_FRAMES = 12;
+/**
+ * The number of decoded frames taken out of the session and held at most.
+ *
+ * The video renderer holds the next frame until its presentation time, so a decoder that runs ahead
+ * (a 30 fps source, a display-paced renderer, or a decoder that emits a burst after a stall) fills
+ * this queue. Twelve frames was below one 4K burst: the old queue dropped the oldest frame every
+ * fifth frame, which read as judder even though the UI was drawing at 60 Hz. Twenty-four gives the
+ * renderer enough room to catch up without unbounded memory growth.
+ */
+constexpr size_t MAX_PENDING_FRAMES = 24;
 
 /** The number of pending frames above which the input is paused, so that the queue cannot grow. */
-constexpr size_t MAX_PENDING_FRAMES_FOR_INPUT = 8;
+constexpr size_t MAX_PENDING_FRAMES_FOR_INPUT = 16;
 
 /**
  * The number of decoded frames the caller may hold at once.
