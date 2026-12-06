@@ -86,7 +86,7 @@ private:
    *
    * A `SurfaceTexture` consumer can only sample a frame that is already queued, so a decoder configured with
    * such a surface renders each frame as it is decoded; a surface the platform presents holds the frame until
-   * the composition asks for it. See `VideoSurface::isSampledByConsumer`.
+   * the composition asks for it. See `FrameSurface::isSampledByConsumer`.
    */
   bool mSurfaceIsSampled = false;
   /**

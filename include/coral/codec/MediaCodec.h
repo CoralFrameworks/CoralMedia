@@ -17,6 +17,7 @@
 #ifndef CORAL_CODEC_MEDIA_CODEC_H
 #define CORAL_CODEC_MEDIA_CODEC_H
 
+#include <coral/core/FrameSurface.h>
 #include <coral/media/Format.h>
 #include <coral/media/PacketBuffer.h>
 #include <coral/media/SampleBuffer.h>
@@ -191,49 +192,18 @@ using AudioEncoder = AVMediaEncoder<AVSampleBuffer>;
 
 
 /**
- * The interface of the VideoSurface
+ * The codec-facing frame surface.
+ *
+ * `FrameSurface` (CoralCore) carries the platform handle, its lifetime and the size hints every
+ * consumer needs. `VideoSurface` adds the one thing only CoralMedia knows about: the consumer queue a
+ * GPU-sampled surface exposes. Everything that renders into a surface -- a decoder, an encoder, an
+ * effect graph -- still takes a `VideoSurface`; a consumer that only samples the platform handle
+ * (CoralUI's `coral::view::FrameTexture`) takes the `FrameSurface` base and does not depend on
+ * CoralMedia.
  */
-class VideoSurface {
+class VideoSurface : public FrameSurface {
 public:
-  virtual ~VideoSurface() = default;
-
-  /**
-   * Gets the instance pointer of the surface
-   */
-  [[nodiscard]] virtual void *getInstance() const = 0;
-
-  /**
-   * Indicates whether the Surface is valid
-   */
-  [[nodiscard]] virtual bool isValid() const = 0;
-
-  /**
-   * Tells a consumer-backed surface how large the frames are going to be.
-   *
-   * A `SurfaceTexture` starts with no useful default size, and some `MediaCodec` implementations refuse to
-   * configure their output on it (`err -22`) unless it has one. The decoder knows the track size, so it hands
-   * it over here before the codec is configured; surfaces that are a real window ignore it.
-   */
-  virtual void setDefaultBufferSize(int width, int height) {
-    (void) width;
-    (void) height;
-  }
-
-  /**
-   * Whether the consumer of this surface samples its frames itself.
-   *
-   * The two consumers want opposite things from the decoder. A surface the platform presents (a
-   * `SurfaceView`) shows a frame when the frame is due, so the decoder holds it until then. A surface a GPU
-   * consumer samples (Android's `SurfaceTexture`) is the other way round: the frame has to be in the queue
-   * before it can be sampled, so the decoder renders it as soon as it is decoded and the consumer picks the
-   * frames up in order.
-   *
-   * The default answers for the platform's own presentation, which is what a surface with no such requirement
-   * wants.
-   */
-  [[nodiscard]] virtual bool isSampledByConsumer() const {
-    return false;
-  }
+  ~VideoSurface() override = default;
 
   /**
    * The consumer that takes the frames this surface receives, or null when the platform presents them.
@@ -246,11 +216,6 @@ public:
   [[nodiscard]] virtual std::shared_ptr<SurfaceFrameSource> getFrameSource() const {
     return nullptr;
   }
-
-  /**
-   * Releases the surface
-   */
-  virtual void release() = 0;
 };
 
 /**
