@@ -152,6 +152,9 @@ private:
   /** Drops the frames of the stream which ended and resets the state that describes it. */
   void resetStreamState();
 
+  /** Recreates the VT session from the existing format, clearing its reference frames. */
+  bool recreateSession();
+
   /** Rebuilds the output format for the current frame size; the caller holds {@link mFormatMutex}. */
   void rebuildOutputFormatLocked();
 

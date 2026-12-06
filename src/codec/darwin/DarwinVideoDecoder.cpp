@@ -446,8 +446,42 @@ void DarwinVideoDecoder::stop() {
   resetStreamState();
 }
 
+bool DarwinVideoDecoder::recreateSession() {
+  if (mFormatDescription == nullptr) return false;
+  if (mSession != nullptr) {
+    VTDecompressionSessionInvalidate(mSession);
+    CFRelease(mSession);
+    mSession = nullptr;
+  }
+  const auto specification = createDecoderSpecification();
+  VTDecompressionOutputCallbackRecord callbackRecord {};
+  callbackRecord.decompressionOutputCallback = &DarwinVideoDecoder::decompressionOutputCallback;
+  callbackRecord.decompressionOutputRefCon = this;
+  const auto attributes = createDestinationImageBufferAttributes(mHardwareTextureFormat);
+  if (attributes == nullptr) {
+    if (specification != nullptr) CFRelease(specification);
+    return false;
+  }
+  const auto status = VTDecompressionSessionCreate(kCFAllocatorDefault, mFormatDescription,
+    specification, attributes, &callbackRecord, &mSession);
+  CFRelease(attributes);
+  if (specification != nullptr) CFRelease(specification);
+  if (status != noErr || mSession == nullptr) {
+    mSession = nullptr;
+    return false;
+  }
+  return true;
+}
+
 void DarwinVideoDecoder::flush() {
   drainAsynchronousFrames();
+  // The VT session keeps its reference frames after a seek flush. Recreate the session from the
+  // existing format description so the next sample always starts from a keyframe with no stale
+  // references, without rebuilding the decoder or re-reading the media header.
+  if (!recreateSession()) {
+    release();
+    return;
+  }
   resetStreamState();
 }
 
