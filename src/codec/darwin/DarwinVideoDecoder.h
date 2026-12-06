@@ -160,6 +160,8 @@ private:
 
   std::shared_ptr<AVPixelBuffer> createEndOfStreamBuffer();
 
+  /** A seek/flush requires the next submitted sample to be a sync frame. */
+  bool mWaitingForKeyframe = false;
   VTDecompressionSessionRef mSession = nullptr;
   /**
    * The format description the session was created from.

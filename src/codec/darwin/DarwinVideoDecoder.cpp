@@ -421,6 +421,7 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   // A consumer which seeks sets the start time again; a fresh stream starts at its beginning.
   mOutputStartTimeUs = Definitions::kTimeUnset;
   mConfigured = true;
+  mWaitingForKeyframe = true;
   MINILOG_DEBUG("the video decoder is configured with {}", format->toString());
   return true;
 }
@@ -475,6 +476,7 @@ bool DarwinVideoDecoder::recreateSession() {
 
 void DarwinVideoDecoder::flush() {
   drainAsynchronousFrames();
+  mWaitingForKeyframe = true;
   // The VT session keeps its reference frames after a seek flush. Recreate the session from the
   // existing format description so the next sample always starts from a keyframe with no stale
   // references, without rebuilding the decoder or re-reading the media header.
@@ -519,6 +521,7 @@ void DarwinVideoDecoder::release() {
   mOutstandingOutputCount = 0;
   mHardwareAccelerationLogged = false;
   mConfigured = false;
+  mWaitingForKeyframe = false;
 }
 
 void DarwinVideoDecoder::resetStreamState() {
@@ -592,6 +595,14 @@ void DarwinVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputB
   if (inputBuffer->isEndOfStream()) {
     mInputEndOfStream = true;
     return;
+  }
+
+  // After a seek the sample queue starts at the keyframe before the target. If a stale sample from
+  // the old load reaches us first, decoding it against a fresh VT session reports bad data and can
+  // corrupt the picture; drop it until the queue delivers the sync frame.
+  if (mWaitingForKeyframe) {
+    if (!inputBuffer->isKeyFrame()) return;
+    mWaitingForKeyframe = false;
   }
 
   const auto* sampleData = inputBuffer->array();
