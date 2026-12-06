@@ -107,6 +107,10 @@ private:
   bool writeMoovBytes(std::vector<uint8_t>* bytes);
   void writeMoov(BoxWriter& writer);
   void writeTrack(BoxWriter& writer, const Track& track, int64_t globalFirstPts, int64_t movieTimescale);
+  /** The encoder priming to skip before the first presented sample of an audio track, in µs. */
+  [[nodiscard]] int64_t primingUs(const Track& track) const;
+  /** The duration a track presents after its edit list and the requested movie duration. */
+  [[nodiscard]] int64_t presentationDurationUs(const Track& track, int64_t firstPts) const;
   bool finalizePrimarySamples();
   bool finishSpooledFastStart();
   bool finishSpooledFastStartWithAuxiliaryTracks();

@@ -172,7 +172,11 @@ bool FragmentedMp4Muxer::writeSample(const int trackId, const uint8_t* data, con
   const uint8_t* payload = data;
   size_t payloadSize = size;
   if ((track->codec == Codec::kH264 || track->codec == Codec::kHevc ||
-       track->codec == Codec::kDolbyVision) && startsWithStartCode(data, size)) {
+       track->codec == Codec::kDolbyVision) && startsWithStartCode(data, size) &&
+       !isLengthPrefixedNalUnits(data, size, 4)) {
+    // A 4-byte AVCC length in 256..511 begins with 00 00 01, which looks like a 3-byte Annex B
+    // start code. Converting it as Annex B corrupted the sample; a complete length-prefixed stream
+    // is left as it is.
     converted = annexBToLengthPrefixed(data, size);
     payload = converted.data();
     payloadSize = converted.size();

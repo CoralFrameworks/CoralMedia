@@ -101,6 +101,16 @@ bool DarwinAudioEncoder::configure(const std::shared_ptr<MediaFormat>& format) {
     return false;
   }
 
+  // The codec can hold samples before its first output packet. A muxer that presents the encoded
+  // stream has to know the delay so it can skip those samples in an edit list; otherwise a 500 ms
+  // export presents 44 ms of priming followed by the media (the file came out 576 ms long for AAC).
+  AudioConverterPrimeInfo prime{};
+  UInt32 primeSize = sizeof(prime);
+  if (AudioConverterGetProperty(mConverter, kAudioConverterPrimeInfo, &primeSize, &prime) == noErr &&
+      prime.leadingFrames > 0 && mOutputFormat != nullptr) {
+    mOutputFormat->setEncoderDelay(static_cast<int>(prime.leadingFrames));
+  }
+
   mInputConfig = AudioConfiguration(static_cast<uint64_t>(mSampleRate),
     static_cast<uint32_t>(mChannelCount), sampleFormat);
   mInputBuffer = std::make_shared<AVSampleBuffer>(mInputConfig);

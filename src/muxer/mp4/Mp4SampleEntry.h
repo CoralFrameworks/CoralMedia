@@ -74,6 +74,9 @@ enum class Codec : uint8_t {
 
 [[nodiscard]] bool startsWithStartCode(const uint8_t* data, size_t size);
 
+/** Whether the buffer is a complete AVCC/HEVC length-prefixed NAL stream. */
+[[nodiscard]] bool isLengthPrefixedNalUnits(const uint8_t* data, size_t size, size_t lengthSize);
+
 std::vector<std::vector<uint8_t>> splitNalUnits(const std::vector<uint8_t>& data);
 
 std::vector<uint8_t> annexBToLengthPrefixed(const uint8_t* data, size_t size);

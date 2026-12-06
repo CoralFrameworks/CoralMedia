@@ -315,7 +315,11 @@ bool Mp4Muxer::writeSample(const int trackId, const uint8_t* data, const size_t 
   const uint8_t* payload = data;
   size_t payloadSize = size;
   if ((track->codec == Codec::kH264 || track->codec == Codec::kHevc ||
-       track->codec == Codec::kDolbyVision) && startsWithStartCode(data, size)) {
+       track->codec == Codec::kDolbyVision) && startsWithStartCode(data, size) &&
+       !isLengthPrefixedNalUnits(data, size, 4)) {
+    // A 4-byte AVCC length in 256..511 begins with 00 00 01, which looks like a 3-byte Annex B
+    // start code. Converting it as Annex B corrupted the sample; a complete length-prefixed stream
+    // is left as it is.
     converted = annexBToLengthPrefixed(data, size);
     payload = converted.data();
     payloadSize = converted.size();
@@ -751,6 +755,31 @@ bool Mp4Muxer::writeMoovBytes(std::vector<uint8_t>* bytes) {
   return true;
 }
 
+int64_t Mp4Muxer::primingUs(const Track& track) const {
+  if (!isAudioCodec(track.codec) || track.format == nullptr) {
+    return 0;
+  }
+  const int delaySamples = track.format->getEncoderDelay();
+  const int sampleRate = track.format->getSampleRate();
+  if (delaySamples <= 0 || sampleRate <= 0) {
+    return 0;
+  }
+  return static_cast<int64_t>(std::llround(
+    static_cast<double>(delaySamples) * 1'000'000.0 / static_cast<double>(sampleRate)));
+}
+
+int64_t Mp4Muxer::presentationDurationUs(const Track& track, const int64_t firstPts) const {
+  int64_t durationUs = track.table.durationUs();
+  if (firstPts < 0) {
+    durationUs = std::max<int64_t>(0, durationUs + firstPts);
+  }
+  durationUs = std::max<int64_t>(0, durationUs - primingUs(track));
+  if (mOptions.presentationDurationUs > 0) {
+    durationUs = std::min(durationUs, mOptions.presentationDurationUs);
+  }
+  return durationUs;
+}
+
 void Mp4Muxer::writeMoov(BoxWriter& writer) {
   const size_t moov = writer.beginBox("moov");
 
@@ -763,10 +792,9 @@ void Mp4Muxer::writeMoov(BoxWriter& writer) {
     if (mGlobalFirstPts > 0) {
       firstPts -= mGlobalFirstPts;
     }
-    const int64_t presentationDurationUs =
-            firstPts < 0 ? std::max<int64_t>(0, track.table.durationUs() + firstPts) : track.table.durationUs();
+    const int64_t trackPresentationUs = presentationDurationUs(track, firstPts);
     const int64_t delayUs = firstPts > 0 ? firstPts : 0;
-    movieDurationUs = std::max(movieDurationUs, delayUs + presentationDurationUs);
+    movieDurationUs = std::max(movieDurationUs, delayUs + trackPresentationUs);
   }
 
   writeMvhd(writer, movieDurationUs, mOptions.movieTimescale, mNextTrackId, mMetadata.creationTime(),
@@ -782,17 +810,17 @@ void Mp4Muxer::writeMoov(BoxWriter& writer) {
 
 void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t globalFirstPts,
         const int64_t movieTimescale) {
-  const int64_t durationUs = track.table.durationUs();
   int64_t firstPts = track.table.firstPresentationTimeUs();
   if (globalFirstPts > 0) {
     firstPts -= globalFirstPts;
   }
-  const int64_t presentationDurationUs = firstPts < 0 ? std::max<int64_t>(0, durationUs + firstPts) : durationUs;
-  const int64_t delayUs = firstPts > 0 ? firstPts : 0;
-  const int64_t trackDurationUs = delayUs + presentationDurationUs;
-  const int rotation = mMetadata.orientation(track.format->getRotation());
   const bool audio = isAudioCodec(track.codec);
   const bool text = isTextCodec(track.codec);
+  const int64_t priming = primingUs(track);
+  const int64_t trackPresentationUs = presentationDurationUs(track, firstPts);
+  const int64_t delayUs = firstPts > 0 ? firstPts : 0;
+  const int64_t trackDurationUs = delayUs + trackPresentationUs;
+  const int rotation = mMetadata.orientation(track.format->getRotation());
   const int width = audio || text ? 0 : track.format->getWidth();
   const int height = audio || text ? 0 : track.format->getHeight();
 
@@ -827,7 +855,11 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
     }
   }
 
-  if (firstPts != 0) {
+  // An edit list is needed when the media starts on the presentation timeline later than the first
+  // decoded sample (a delay), earlier than it (a negative start), or when the codec held samples
+  // before its first output packet (AAC priming). The last case has firstPts == 0 but a positive
+  // `priming`, and without the edit the film presents the priming and runs long.
+  if (firstPts != 0 || priming > 0) {
     const size_t edts = writer.beginBox("edts");
     const size_t elst = writer.beginFullBox("elst", 1, 0);
     if (firstPts > 0) {
@@ -837,15 +869,17 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
       writer.u64(std::numeric_limits<uint64_t>::max());
       writer.u16(1);
       writer.u16(0);
-      writer.u64(static_cast<uint64_t>(scaleUsToTicks(presentationDurationUs, movieTimescale)));
-      writer.u64(0);
+      writer.u64(static_cast<uint64_t>(scaleUsToTicks(trackPresentationUs, movieTimescale)));
+      writer.u64(static_cast<uint64_t>(scaleUsToTicks(priming, track.timescale)));
       writer.u16(1);
       writer.u16(0);
     } else {
-      // One edit skips the part of the media that precedes the presentation timeline.
+      // One edit skips the decoder priming and the part of the media that precedes the
+      // presentation timeline.
       writer.u32(1);
-      writer.u64(static_cast<uint64_t>(scaleUsToTicks(presentationDurationUs, movieTimescale)));
-      writer.u64(static_cast<uint64_t>(scaleUsToTicks(-firstPts, track.timescale)));
+      writer.u64(static_cast<uint64_t>(scaleUsToTicks(trackPresentationUs, movieTimescale)));
+      writer.u64(static_cast<uint64_t>(scaleUsToTicks(std::max<int64_t>(0, -firstPts) + priming,
+        track.timescale)));
       writer.u16(1);
       writer.u16(0);
     }

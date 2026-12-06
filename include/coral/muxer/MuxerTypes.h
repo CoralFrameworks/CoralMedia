@@ -104,6 +104,14 @@ struct MuxerOptions {
   /** Keep negative source timestamps in an edit list instead of shifting every track. */
   bool writeNegativeTimestampsInEditList = true;
   int64_t movieTimescale = 1'000;
+  /**
+   * The presentation duration of the movie in microseconds, or 0 to use the samples.
+   *
+   * A writer that knows the range the user asked for sets this: an encoder can emit priming and
+   * padding samples beyond that range (AAC emits about 2112 leading samples at 48 kHz), and the
+   * container has to present only the requested interval.
+   */
+  int64_t presentationDurationUs = 0;
   /** Write auxiliary tracks into an MP4-AT `axte` box instead of the primary movie. */
   bool auxiliaryTracksInAxte = false;
 };

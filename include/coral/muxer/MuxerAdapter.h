@@ -18,6 +18,7 @@
 #define CORAL_MUXER_MUXER_ADAPTER_H
 
 #include <coral/codec/MediaMuxer.h>
+#include <coral/muxer/MuxerTypes.h>
 
 #include <memory>
 
@@ -26,6 +27,7 @@ namespace muxer {
 
 /** An AVMediaMuxer over the native MP4/WebM/Ogg writers, for the existing AssetWriter path. */
 std::unique_ptr<AVMediaMuxer> createMuxerAdapter();
+std::unique_ptr<AVMediaMuxer> createMuxerAdapter(const MuxerOptions& options);
 
 /** A MediaMuxerFactory that creates the native writer adapter. */
 std::unique_ptr<MediaMuxerFactory> createMuxerAdapterFactory();

@@ -3609,6 +3609,25 @@ void AVMp4Extractor::finalizeTrack(Track& track) {
     }
     track.durationUs = AVUtil::scaleToUs(total, track.timescale);
   }
+
+  // An edit list describes what the file presents, which is not the media duration: it skips the
+  // codec priming and cuts the trailing padding (a 500 ms AAC export has 576 ms of samples). The
+  // track and the item report the presented duration, so the sum of the edit segment durations
+  // replaces the duration of the media.
+  if (!track.editList.empty() && movieTimescale_ > 0) {
+    int64_t editTicks = 0;
+    bool hasEditDuration = false;
+    for (const EditListEntry& entry : track.editList) {
+      if (entry.segmentDuration > 0 &&
+          entry.segmentDuration != std::numeric_limits<int64_t>::max()) {
+        editTicks += entry.segmentDuration;
+        hasEditDuration = true;
+      }
+    }
+    if (hasEditDuration) {
+      track.durationUs = AVUtil::scaleToUs(editTicks, movieTimescale_);
+    }
+  }
 }
 
 // ==================================================================================================

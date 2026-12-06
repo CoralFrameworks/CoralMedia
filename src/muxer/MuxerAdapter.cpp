@@ -44,7 +44,8 @@ bool containerForFormat(const MuxerFormat format, Container* container) {
 
 class MuxerAdapter final : public AVMediaMuxer {
 public:
-  MuxerAdapter() = default;
+  explicit MuxerAdapter(MuxerOptions options = {}) : mOptions(std::move(options)) {
+  }
   ~MuxerAdapter() override {
     MuxerAdapter::release();
   }
@@ -64,8 +65,7 @@ public:
       return false;
     }
     Error error;
-    MuxerOptions options;
-    mMuxer = factory->create(url, container, options, &error);
+    mMuxer = factory->create(url, container, mOptions, &error);
     if (mMuxer == nullptr) {
       MINILOG_ERROR("the native muxer could not open the output: {}", error.message);
       mStatus = Status::kMuxerStatusError;
@@ -144,6 +144,7 @@ public:
   }
 
 private:
+  MuxerOptions mOptions;
   std::unique_ptr<Muxer> mMuxer;
 };
 
@@ -163,6 +164,10 @@ public:
 
 std::unique_ptr<AVMediaMuxer> createMuxerAdapter() {
   return std::make_unique<MuxerAdapter>();
+}
+
+std::unique_ptr<AVMediaMuxer> createMuxerAdapter(const MuxerOptions& options) {
+  return std::make_unique<MuxerAdapter>(options);
 }
 
 std::unique_ptr<MediaMuxerFactory> createMuxerAdapterFactory() {

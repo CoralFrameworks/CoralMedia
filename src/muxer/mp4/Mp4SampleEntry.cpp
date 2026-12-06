@@ -1119,6 +1119,14 @@ bool startsWithStartCode(const uint8_t* data, const size_t size) {
   return size >= 4 && data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 1;
 }
 
+bool isLengthPrefixedNalUnits(const uint8_t* data, const size_t size, const size_t lengthSize) {
+  if (data == nullptr || lengthSize == 0 || size <= lengthSize) {
+    return false;
+  }
+  std::vector<std::vector<uint8_t>> units;
+  return splitLengthPrefixed(std::vector<uint8_t>(data, data + size), lengthSize, &units);
+}
+
 std::vector<std::vector<uint8_t>> splitNalUnits(const std::vector<uint8_t>& data) {
   std::vector<std::vector<uint8_t>> units;
   size_t position = 0;
