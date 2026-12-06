@@ -119,6 +119,8 @@ struct DarwinMediaMuxer::Impl {
     CMFormatDescriptionRef description = nullptr;
     //!< The number of audio frames one compressed packet carries, 0 for a video track.
     int framesPerPacket = 0;
+    //!< The decode timestamp of the next sample; packets arrive in decode order, not PTS order.
+    int64_t nextDecodeTimeUs = 0;
     //!< Whether the track contains video data.
     bool video = false;
     //!< The index the caller identifies the track with.
@@ -335,23 +337,34 @@ void DarwinMediaMuxer::Impl::writeFrame(const std::shared_ptr<AVPacketBuffer>& b
   }
 
   CMTime duration = kCMTimeInvalid;
+  int64_t durationUs = 0;
   if (track.video) {
     const int frameRate = track.format != nullptr ? track.format->getFrameRate()
                                                   : MediaFormat::NO_VALUE;
     if (frameRate != MediaFormat::NO_VALUE && frameRate > 0) {
       duration = CMTimeMake(1, frameRate);
+      durationUs = static_cast<int64_t>(std::llround(1'000'000.0 / frameRate));
     }
   } else {
     const int sampleRate = track.format != nullptr ? track.format->getSampleRate() : 0;
     if (track.framesPerPacket > 0 && sampleRate > 0) {
       duration = CMTimeMake(track.framesPerPacket, sampleRate);
+      durationUs = static_cast<int64_t>(std::llround(
+        static_cast<double>(track.framesPerPacket) * 1'000'000.0 / sampleRate));
     }
   }
 
+  // The encoder emits the video packets in decode order, so their presentation times are not
+  // monotonic once B-frames are in the stream. AVAssetWriter needs the decode timeline to describe
+  // that order; with an invalid decode timestamp it accepted the samples and then failed at
+  // finishWriting with -11800. The native muxer derives the same information from the write order.
   CMSampleTimingInfo timing{};
   timing.duration = duration;
   timing.presentationTimeStamp = darwin::toCMTime(buffer->timeUs());
-  timing.decodeTimeStamp = kCMTimeInvalid;
+  timing.decodeTimeStamp = durationUs > 0 ? darwin::toCMTime(track.nextDecodeTimeUs) : kCMTimeInvalid;
+  if (durationUs > 0) {
+    track.nextDecodeTimeUs += durationUs;
+  }
   size_t sampleSize = dataSize;
   CMSampleBufferRef sample = nullptr;
   result = CMSampleBufferCreateReady(kCFAllocatorDefault, block, track.description, 1, 1, &timing, 1,
