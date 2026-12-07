@@ -210,11 +210,20 @@ ColorInfo colorInfoOf(IMFMediaType* mediaType) {
 
 } // namespace anonymous
 
-WmfVideoDecoder::WmfVideoDecoder() {
+WmfVideoDecoder::WmfVideoDecoder()
+  : mBufferOwnerState(std::make_shared<WmfHardwarePixelBuffer::OwnerState>()) {
+  mBufferOwnerState->owner = this;
   mWmfStarted = WmfMediaUtils::startup();
 }
 
 WmfVideoDecoder::~WmfVideoDecoder() {
+  // A hardware frame handed out earlier may still be referenced by the effect input or the UI. Its
+  // release must not call back into a decoder that is being destroyed: drop the owner under the
+  // buffer's lock before any decoder member goes away.
+  if (mBufferOwnerState != nullptr) {
+    const std::lock_guard<std::mutex> lock(mBufferOwnerState->mutex);
+    mBufferOwnerState->owner = nullptr;
+  }
   release();
   if (mWmfStarted) {
     WmfMediaUtils::shutdown();
@@ -1007,7 +1016,7 @@ WmfVideoDecoder::createHardwareFrameBuffer(const Microsoft::WRL::ComPtr<IMFSampl
   // The sample goes into the buffer as well: it is the ticket that keeps the DXGI pool from refilling
   // this slice with a later picture while the consumer still holds the frame. Keeping the texture alone
   // is not enough - that is the whole array, and it stays valid.
-  auto frame = std::make_shared<WmfHardwarePixelBuffer>(this, sample, std::move(texture), subresource,
+  auto frame = std::make_shared<WmfHardwarePixelBuffer>(mBufferOwnerState, sample, std::move(texture), subresource,
     mWidth, mHeight,
     mOutputSubType == MFVideoFormat_P010 ? WmfHardwarePixelBuffer::TextureFormat::kP010
                                          : WmfHardwarePixelBuffer::TextureFormat::kNv12);

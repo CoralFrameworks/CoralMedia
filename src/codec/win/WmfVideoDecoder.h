@@ -19,6 +19,7 @@
 
 #include <coral/codec/MediaCodec.h>
 
+#include "WmfHardwarePixelBuffer.h"
 #include "WmfTransform.h"
 
 #include <coral/media/ColorInfo.h>
@@ -172,6 +173,13 @@ private:
    * out, and a frame the renderer still holds refers to one of them.
    */
   std::shared_ptr<VideoSurface> mHardwareSurface;
+  /**
+   * The decoder reference a handed-out hardware buffer returns its slice to.
+   *
+   * Shared with the buffers so a frame the renderer still holds after `release()` can outlive this
+   * decoder safely; the destructor clears its owner before the decoder's members go away.
+   */
+  std::shared_ptr<WmfHardwarePixelBuffer::OwnerState> mBufferOwnerState;
   /** The device manager the transform pulls textures through; null when the output is CPU frames. */
   Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> mDeviceManager;
   UINT mDeviceManagerToken = 0;

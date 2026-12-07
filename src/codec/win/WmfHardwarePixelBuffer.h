@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 
 namespace coral {
 
@@ -41,7 +42,19 @@ namespace coral {
 class WmfHardwarePixelBuffer final : public HardwarePixelBuffer,
                                      public std::enable_shared_from_this<WmfHardwarePixelBuffer> {
 public:
-  WmfHardwarePixelBuffer(Owner<AVPixelBuffer>* owner, Microsoft::WRL::ComPtr<IMFSample> sample,
+  /**
+   * The decoder-side reference a buffer returns its slice to.
+   *
+   * The buffer may outlive the decoder: a preview can still hold a decoded frame while the player is
+   * being torn down. The pointer is therefore cleared under this mutex before the decoder's members
+   * are destroyed, and `release()` dereferences it only while it is non-null.
+   */
+  struct OwnerState {
+    std::mutex mutex;
+    Owner<AVPixelBuffer>* owner = nullptr;
+  };
+
+  WmfHardwarePixelBuffer(std::shared_ptr<OwnerState> ownerState, Microsoft::WRL::ComPtr<IMFSample> sample,
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, uint32_t subresource, int width, int height,
     TextureFormat format);
 
@@ -75,7 +88,7 @@ public:
   std::shared_ptr<PixelBuffer> asPixelBufferHandle() override;
 
 private:
-  Owner<AVPixelBuffer>* mOwner = nullptr;
+  std::shared_ptr<OwnerState> mOwnerState;
   /** Pins the decoder pool's slice: the sample stays alive until the consumer releases this buffer. */
   Microsoft::WRL::ComPtr<IMFSample> mSample;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> mTexture;

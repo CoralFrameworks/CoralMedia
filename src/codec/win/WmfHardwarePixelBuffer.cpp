@@ -22,10 +22,10 @@
 
 namespace coral {
 
-WmfHardwarePixelBuffer::WmfHardwarePixelBuffer(Owner<AVPixelBuffer>* owner,
+WmfHardwarePixelBuffer::WmfHardwarePixelBuffer(std::shared_ptr<OwnerState> ownerState,
     Microsoft::WRL::ComPtr<IMFSample> sample, Microsoft::WRL::ComPtr<ID3D11Texture2D> texture,
     const uint32_t subresource, const int width, const int height, const TextureFormat format)
-  : mOwner(owner),
+  : mOwnerState(std::move(ownerState)),
     mSample(std::move(sample)),
     mTexture(std::move(texture)),
     mSubresource(subresource),
@@ -53,8 +53,11 @@ void WmfHardwarePixelBuffer::release() {
   // The consumer is done with the picture, so the pool may refill its slice. Dropping the sample before
   // the recycle keeps the slice from being held by the decoder's returned-frame queue as well.
   mSample.Reset();
-  if (mOwner != nullptr) {
-    mOwner->recycleBuffer(shared_from_this());
+  if (mOwnerState != nullptr) {
+    const std::lock_guard<std::mutex> lock(mOwnerState->mutex);
+    if (mOwnerState->owner != nullptr) {
+      mOwnerState->owner->recycleBuffer(shared_from_this());
+    }
   }
 }
 
