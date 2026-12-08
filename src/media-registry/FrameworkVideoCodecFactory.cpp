@@ -188,11 +188,10 @@ FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
   if (forceSoftware && softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
     return softwareFactory->createVideoDecoder(codecType, manufacturer, false);
   }
-  if (!std::getenv("CORAL_FORCE_WMF_VIDEO") &&
-      codecType == VideoCodecType::kVideoCodecTypeH264 && softwareFactory &&
-      softwareFactory->isSupportedCodec(codecType, true)) {
-    return softwareFactory->createVideoDecoder(codecType, manufacturer, false);
-  }
+  // Prefer the platform decoder even for H.264/HEVC: it is the zero-copy path the effect input
+  // expects, and the FallbackVideoDecoder below switches to FFmpeg only when the platform decoder
+  // accepts input but stops producing frames. Forcing FFmpeg first made HLS/DASH H.264 streams
+  // publish one frame and then stall, while local files still worked.
   std::unique_ptr<VideoDecoder> primary = nullptr;
   if (builtinFactory->isSupportedCodec(codecType, true)) {
     primary = builtinFactory->createVideoDecoder(codecType, manufacturer, false);

@@ -23,7 +23,8 @@
 #include <coral/media/Format.h>
 #include <coral/media/Types.h>
 
-#include <memory>`n#include <utility>
+#include <memory>
+#include <utility>
 
 namespace coral {
 
