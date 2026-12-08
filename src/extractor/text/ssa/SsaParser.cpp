@@ -86,6 +86,10 @@ struct RunStyle final {
   bool strikeout = false;
   uint32_t color = 0;
   bool hasColor = false;
+  float textSize = AVCue::kDimenUnset;
+  bool hasTextSize = false;
+  std::string fontFamily;
+  bool hasFontFamily = false;
 };
 
 /** The placement overrides of a dialogue line. */
@@ -365,7 +369,8 @@ private:
       span.color = mCurrent.color;
       mSpans.push_back(std::move(span));
     }
-    if (mCurrent.bold || mCurrent.italic || mCurrent.underline || mCurrent.strikeout) {
+    if (mCurrent.bold || mCurrent.italic || mCurrent.underline || mCurrent.strikeout ||
+        mCurrent.hasTextSize || mCurrent.hasFontFamily) {
       AVCueSpan span;
       span.type = AVCueSpan::Type::kTextStyle;
       span.start = mRunStart;
@@ -374,6 +379,13 @@ private:
       span.style.italic = mCurrent.italic;
       span.style.underline = mCurrent.underline;
       span.style.strikeout = mCurrent.strikeout;
+      if (mCurrent.hasTextSize) {
+        span.style.textSize = mCurrent.textSize;
+        span.style.textSizeAbsolute = true;
+      }
+      if (mCurrent.hasFontFamily) {
+        span.style.fontFamily = mCurrent.fontFamily;
+      }
       mSpans.push_back(std::move(span));
     }
     mRunStart = end;
@@ -431,6 +443,22 @@ void applyInlineOverrides(const std::string_view block, const RunStyle& base, Ru
       if (parseSsaColor(expression, color)) {
         style.color = color;
         style.hasColor = true;
+      }
+      continue;
+    }
+    if (directive.rfind("fn", 0) == 0) {
+      const std::string family = text::trim(directive.substr(2));
+      if (!family.empty()) {
+        style.fontFamily = family;
+        style.hasFontFamily = true;
+      }
+      continue;
+    }
+    if (directive.rfind("fs", 0) == 0) {
+      float size = 0.0f;
+      if (text::parseFloat(text::trim(directive.substr(2)), size) && size > 0.0f) {
+        style.textSize = size;
+        style.hasTextSize = true;
       }
       continue;
     }
