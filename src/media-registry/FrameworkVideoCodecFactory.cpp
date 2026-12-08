@@ -41,12 +41,13 @@ namespace {
 class FallbackVideoDecoder final : public VideoDecoder {
 public:
   FallbackVideoDecoder(std::unique_ptr<VideoDecoder> primary,
-      std::unique_ptr<VideoDecoder> secondary)
-      : primary_(std::move(primary)), secondary_(std::move(secondary)),
-        active_(primary_.get()) {}
+    std::unique_ptr<VideoDecoder> secondary)
+    : primary_(std::move(primary)),
+      secondary_(std::move(secondary)),
+      active_(primary_.get()) {
+  }
 
-  bool configure(const std::shared_ptr<MediaFormat>& format,
-      const std::shared_ptr<VideoSurface>& surface) override {
+  bool configure(const std::shared_ptr<MediaFormat>& format, const std::shared_ptr<VideoSurface>& surface) override {
     format_ = format;
     const bool primaryConfigured = primary_->configure(format, surface);
     const bool secondaryConfigured = secondary_->configure(format, surface);
@@ -114,7 +115,7 @@ public:
     return output;
   }
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, bool render) override {
+  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, const bool render) override {
     active_->releaseOutputBuffer(outputBuffer, render);
   }
 
@@ -138,7 +139,7 @@ public:
     return active_ != nullptr && active_->isHardwareAccelerated();
   }
 
-  void setOutputStartTimeUs(int64_t outputStartTimeUs) override {
+  void setOutputStartTimeUs(const int64_t outputStartTimeUs) override {
     primary_->setOutputStartTimeUs(outputStartTimeUs);
     secondary_->setOutputStartTimeUs(outputStartTimeUs);
   }
@@ -154,7 +155,7 @@ private:
     // available list, which overflows that list's count: the debug CRT then reports a vector
     // subscript error on the decoder thread, which is a modal dialog, so the player appears to hang
     // (and the release latch never completes). Copy the payload into the secondary's own buffers.
-    for (const auto& packet : history_) {
+    for (const auto& packet: history_) {
       auto copy = secondary_->dequeueInputBuffer();
       if (copy == nullptr) {
         break;
@@ -162,6 +163,12 @@ private:
       copy->ensureSpaceForWrite(packet->size());
       if (packet->size() > 0 && packet->array() != nullptr && copy->array() != nullptr) {
         std::memcpy(copy->array(), packet->array(), packet->size());
+      }
+      // A packet is described by its limit and position, not only by its payload: without these the
+      // decoder sees a zero-length sample.
+      if (copy->data() != nullptr) {
+        copy->data()->limit(static_cast<int>(packet->size()));
+        copy->data()->position(0);
       }
       copy->timeUs(packet->timeUs());
       copy->setStreamIndex(packet->streamIndex());
@@ -186,7 +193,7 @@ private:
   bool switched_ = false;
 };
 
-} // namespace
+} // namespace anonymous
 
 
 FrameworkVideoCodecFactory::FrameworkVideoCodecFactory() {
@@ -212,7 +219,7 @@ bool FrameworkVideoCodecFactory::isSupportedCodec(VideoCodecType codecType, bool
 
 std::unique_ptr<VideoDecoder>
 FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
-    const CodecManufacturer manufacturer, const bool secure) {
+  const CodecManufacturer manufacturer, const bool secure) {
   if (secure) {
     return builtinFactory->createVideoDecoder(codecType, manufacturer, true);
   }
