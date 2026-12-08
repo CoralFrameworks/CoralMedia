@@ -37,7 +37,7 @@ constexpr size_t MAX_READ_SIZE = 256 * 1024;
  * request every time. The window is wide enough that the requests of a media of the usual size are few,
  * because every request costs a connection to the server and its latency.
  */
-constexpr size_t READ_AHEAD_SIZE = 1024 * 1024;
+constexpr size_t READ_AHEAD_SIZE = 256 * 1024;
 
 /**
  * Parses the total length of the media from a {@code Content-Range} header, i.e. the part that follows

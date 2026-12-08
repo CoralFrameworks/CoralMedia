@@ -43,6 +43,12 @@ elseif (APPLE)
   list(APPEND SRCS
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinHttpDataSource.mm
   )
+elseif (UNIX AND NOT ANDROID)
+  # The development image ships the curl command but not libcurl headers; the Linux connection
+  # drives that command and leaves the range/window strategy to HttpDataSourceBase.
+  list(APPEND SRCS
+      ${CMAKE_CURRENT_SOURCE_DIR}/linux/LinuxHttpDataSource.cpp
+  )
 else ()
   list(APPEND SRCS
       ${CMAKE_CURRENT_SOURCE_DIR}/UnsupportedHttpDataSource.cpp
