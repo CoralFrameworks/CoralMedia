@@ -139,6 +139,16 @@ public:
    * Returns the name of the AVMediaCodec
    */
   [[nodiscard]] virtual const char *getName() const = 0;
+
+  /**
+   * Whether the decoder currently runs on a hardware accelerator.
+   *
+   * <p>A platform decoder reports true only while its hardware path is the active one: the D3D11VA
+   * decoder that fell back to Media Foundation, or a Media Foundation MFT that negotiated a software
+   * output type, reports false. A wrapper that switches between a platform and a software decoder
+   * answers for the decoder it is currently using. The default is false (software).
+   */
+  [[nodiscard]] virtual bool isHardwareAccelerated() const { return false; }
 };
 
 /**

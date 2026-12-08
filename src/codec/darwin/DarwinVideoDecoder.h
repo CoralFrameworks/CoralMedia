@@ -97,6 +97,11 @@ public:
     return "DarwinVideoDecoder";
   }
 
+  /** True once VideoToolbox reports that the session decodes with hardware acceleration. */
+  [[nodiscard]] bool isHardwareAccelerated() const override {
+    return mHardwareAccelerated.load(std::memory_order_relaxed);
+  }
+
 private:
   /**
    * The VideoToolbox output callback.
@@ -237,6 +242,8 @@ private:
   bool mDrainRequested = false;
   /** Whether the decoder the session really uses was logged, which only the first frame can tell. */
   bool mHardwareAccelerationLogged = false;
+  /** Whether the session reported hardware decoding; read by the statistics API from another thread. */
+  std::atomic_bool mHardwareAccelerated{false};
 
   mutable std::mutex mFrameMutex;
 

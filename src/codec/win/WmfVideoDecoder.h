@@ -100,6 +100,9 @@ public:
     return "WmfVideoDecoder";
   }
 
+  /** True when the MFT negotiated a hardware output type for the current stream. */
+  [[nodiscard]] bool isHardwareAccelerated() const override { return mHardwareOutput; }
+
 private:
   bool createCodec();
 

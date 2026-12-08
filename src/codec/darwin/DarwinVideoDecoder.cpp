@@ -146,10 +146,10 @@ CFMutableDictionaryRef createDecoderSpecification() {
   return specification;
 }
 
-/** Logs whether the session really decodes in hardware, which the request above does not guarantee. */
-void logHardwareAcceleration(VTDecompressionSessionRef session) {
+/** Reports whether the session really decodes in hardware, which the request above does not guarantee. */
+bool isHardwareAccelerated(VTDecompressionSessionRef session) {
   if (session == nullptr) {
-    return;
+    return false;
   }
 #if __has_builtin(__builtin_available)
   if (__builtin_available(macOS 10.9, iOS 17.0, tvOS 17.0, *)) {
@@ -160,15 +160,17 @@ void logHardwareAcceleration(VTDecompressionSessionRef session) {
       &usingHardware);
     if (status != noErr || usingHardware == nullptr) {
       MINILOG_DEBUG("the video decoder does not report how it decodes");
-      return;
+      return false;
     }
     const auto accelerated = CFGetTypeID(usingHardware) == CFBooleanGetTypeID() &&
                              CFBooleanGetValue(static_cast<CFBooleanRef>(usingHardware));
     MINILOG_DEBUG("the video decoder decodes {} hardware acceleration",
       accelerated ? "with" : "without");
     CFRelease(usingHardware);
+    return accelerated;
 #if __has_builtin(__builtin_available)
   }
+  return false;
 #endif
 }
 
@@ -926,7 +928,7 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
       mHardwareAccelerationLogged = true;
       // The session reports the decoder it uses only once it decodes, which is why the value is read
       // with the first frame rather than when the session was created.
-      logHardwareAcceleration(mSession);
+      mHardwareAccelerated.store(isHardwareAccelerated(mSession), std::memory_order_relaxed);
     }
     return frame;
   }

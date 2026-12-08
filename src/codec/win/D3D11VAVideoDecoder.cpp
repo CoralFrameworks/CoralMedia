@@ -151,6 +151,7 @@ bool D3D11VAVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   }
 
   if (configureD3D11VA(format, surface)) {
+    mHardwareDecoding = true;
     return true;
   }
   MINILOG_DEBUG("the D3D11VA decoder cannot be configured; the platform decoder is used");
@@ -230,6 +231,7 @@ bool D3D11VAVideoDecoder::configureD3D11VA(const std::shared_ptr<MediaFormat>& f
 bool D3D11VAVideoDecoder::configureFallback(const std::shared_ptr<MediaFormat>& format,
         const std::shared_ptr<VideoSurface>& surface) {
   releaseD3D11VAState();
+  mHardwareDecoding = false;
   auto fallback = std::make_unique<WmfVideoDecoder>();
   if (!fallback->configure(format, surface)) {
     MINILOG_ERROR("the platform video decoder could not be configured either");

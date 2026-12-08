@@ -18,7 +18,10 @@
 
 #include <coral/media/Utilities.h>
 
+#include <minilog/log.h>
+
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 
 #if defined(CORAL_SUPPORTS_FFMPEG)
@@ -124,7 +127,15 @@ public:
   }
 
   [[nodiscard]] const char* getName() const override {
-    return "FallbackVideoDecoder";
+    // Reporting the active decoder rather than this wrapper's name is what makes the statistics
+    // panel and the decoder-initialized log show the decoder that is really running; a fallback
+    // switch is logged where it happens.
+    return active_ != nullptr ? active_->getName() : "FallbackVideoDecoder";
+  }
+
+  /** Answers for the decoder it is currently using, so a fallback to software reports software. */
+  [[nodiscard]] bool isHardwareAccelerated() const override {
+    return active_ != nullptr && active_->isHardwareAccelerated();
   }
 
   void setOutputStartTimeUs(int64_t outputStartTimeUs) override {
@@ -138,10 +149,31 @@ private:
     secondary_->flush();
     secondary_->start();
     active_ = secondary_.get();
+    // The history holds packets handed out by the primary decoder, so each of them belongs to the
+    // primary's pool. Queuing them into the secondary makes it recycle foreign buffers into its own
+    // available list, which overflows that list's count: the debug CRT then reports a vector
+    // subscript error on the decoder thread, which is a modal dialog, so the player appears to hang
+    // (and the release latch never completes). Copy the payload into the secondary's own buffers.
     for (const auto& packet : history_) {
-      secondary_->queueInputBuffer(packet);
+      auto copy = secondary_->dequeueInputBuffer();
+      if (copy == nullptr) {
+        break;
+      }
+      copy->ensureSpaceForWrite(packet->size());
+      if (packet->size() > 0 && packet->array() != nullptr && copy->array() != nullptr) {
+        std::memcpy(copy->array(), packet->array(), packet->size());
+      }
+      copy->timeUs(packet->timeUs());
+      copy->setStreamIndex(packet->streamIndex());
+      copy->setFlags(AVBuffer::Flags::kNone);
+      if (packet->isKeyFrame()) copy->addFlag(AVBuffer::Flags::kKeyFrame);
+      if (packet->isCodecConfig()) copy->addFlag(AVBuffer::Flags::kCodecConfig);
+      if (packet->isFirstSample()) copy->addFlag(AVBuffer::Flags::kFirstSample);
+      secondary_->queueInputBuffer(std::move(copy));
     }
     history_.clear();
+    MINILOG_DEBUG("the video decoder fell back to {} after {} queued buffers", secondary_->getName(),
+      queued_);
   }
 
   std::unique_ptr<VideoDecoder> primary_;

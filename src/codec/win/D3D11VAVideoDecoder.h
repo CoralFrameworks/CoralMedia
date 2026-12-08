@@ -112,6 +112,9 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
 
   [[nodiscard]] const char* getName() const override { return "D3D11VAVideoDecoder"; }
 
+  /** True while the D3D11VA path is active; false after the decoder fell back to Media Foundation. */
+  [[nodiscard]] bool isHardwareAccelerated() const override { return mHardwareDecoding; }
+
   /** Whether this decoder can decode @p type through D3D11VA. */
   [[nodiscard]] static bool isSupported(VideoCodecType type);
 
@@ -252,6 +255,9 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
   std::shared_ptr<MediaFormat> mOutputFormat;
   bool mSecureConfigPrepended = false;
   std::shared_ptr<VideoSurface> mHardwareSurface;
+
+  /** True while this instance decodes through D3D11VA, false once it uses the fallback. */
+  bool mHardwareDecoding = false;
 
   /** The fallback decoder, or null when this instance really decodes through D3D11VA. */
   std::unique_ptr<VideoDecoder> mFallback;
