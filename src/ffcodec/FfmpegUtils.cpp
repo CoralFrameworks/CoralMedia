@@ -202,6 +202,13 @@ static const CodecMimeInfo codec_mime_list[] = {
         .mimType = MimeTypes::VIDEO_MPEG2,
     },
     {
+        .codec = AV_CODEC_ID_PRORES,
+        .format = static_cast<int32_t>(VideoCodecType::kVideoCodecTypeProRes),
+        .type = MediaType::kMediaTypeVideo,
+        .name = "prores",
+        .mimType = MimeTypes::VIDEO_PRORES,
+    },
+    {
         .codec = AV_CODEC_ID_MPEG4,
         .format = static_cast<int32_t>(VideoCodecType::kVideoCodecTypeMpeg4Video),
         .type = MediaType::kMediaTypeVideo,

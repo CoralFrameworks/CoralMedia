@@ -312,6 +312,8 @@ enum class VideoCodecType : uint32_t {
   kVideoCodecTypeVP9 = 8,
   //!< A type constant for encoding type dolby vision
   kVideoCodecTypeDolbyVision = 9,
+  //!< A type constant for encoding type Apple ProRes (the sample entry of a `.mov` track).
+  kVideoCodecTypeProRes = 10,
 };
 
 /**
@@ -555,6 +557,8 @@ public:
   static constexpr auto VIDEO_MPEG = "video/mpeg";
   static constexpr auto VIDEO_PS = "video/mp2p";
   static constexpr auto VIDEO_MPEG2 = "video/mpeg2";
+  //!< The MIME type of an Apple ProRes video track.
+  static constexpr auto VIDEO_PRORES = "video/x-prores";
   static constexpr auto VIDEO_VC1 = "video/wvc1";
   static constexpr auto VIDEO_DIVX = "video/divx";
   static constexpr auto VIDEO_FLV = "video/x-flv";

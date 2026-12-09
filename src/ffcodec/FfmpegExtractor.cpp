@@ -650,6 +650,10 @@ FfmpegExtractorFactory::FfmpegExtractorFactory() = default;
 
 FfmpegExtractorFactory::~FfmpegExtractorFactory() = default;
 
+std::unique_ptr<ExtractorFactory> CreateFfmpegExtractorFactory() {
+  return std::make_unique<FfmpegExtractorFactory>();
+}
+
 std::shared_ptr<AVMediaExtractor> FfmpegExtractorFactory::createExtractor(const std::string &url, bool platform) {
   return FfmpegExtractor::createWithUrl(url);
 }

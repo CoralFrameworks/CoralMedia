@@ -146,6 +146,13 @@ constexpr uint32_t kMp4v = 0x6D703476; // "mp4v"
 constexpr uint32_t kS263 = 0x73323633; // "s263"
 constexpr uint32_t kDvh1 = 0x64766831; // "dvh1"
 constexpr uint32_t kDvhe = 0x64766865; // "dvhe"
+/** ProRes sample entries: 422 proxy/LT/standard/HQ and 4444 / 4444 XQ. */
+constexpr uint32_t kApco = 0x6170636F; // "apco"
+constexpr uint32_t kApcs = 0x61706373; // "apcs"
+constexpr uint32_t kApcn = 0x6170636E; // "apcn"
+constexpr uint32_t kApch = 0x61706368; // "apch"
+constexpr uint32_t kAp4h = 0x61703468; // "ap4h"
+constexpr uint32_t kAp4x = 0x61703478; // "ap4x"
 constexpr uint32_t kSowt = 0x736F7774; // "sowt"
 constexpr uint32_t kTwos = 0x74776F73; // "twos"
 /** The sample entry of a 3GPP timed text track. */
@@ -379,7 +386,8 @@ bool isAudioSampleEntry(const uint32_t type) {
 bool isVideoSampleEntry(const uint32_t type) {
   return type == kAvc1 || type == kAvc3 || type == kHvc1 || type == kHev1 || type == kAv01 ||
          type == kVp08 || type == kVp09 || type == kMp4v || type == kS263 || type == kDvh1 ||
-         type == kDvhe;
+         type == kDvhe || type == kApco || type == kApcs || type == kApcn || type == kApch ||
+         type == kAp4h || type == kAp4x;
 }
 
 /** Returns whether the sample entry describes a subtitle track. */
@@ -448,6 +456,13 @@ std::string mimeTypeForSampleEntry(const uint32_t type) {
     case kDvh1:
     case kDvhe:
       return MimeTypes::VIDEO_DOLBY_VISION;
+    case kApco:
+    case kApcs:
+    case kApcn:
+    case kApch:
+    case kAp4h:
+    case kAp4x:
+      return MimeTypes::VIDEO_PRORES;
     default:
       return std::string();
   }
@@ -1657,6 +1672,16 @@ void AVMp4Extractor::parseSampleEntry(AVDataBuffer& data, const uint64_t offset,
         break;
       }
       case kS263: {
+        description.supported = true;
+        break;
+      }
+      case kApco:
+      case kApcs:
+      case kApcn:
+      case kApch:
+      case kAp4h:
+      case kAp4x: {
+        // ProRes in MOV needs no configuration record: the sample entry is the whole description.
         description.supported = true;
         break;
       }

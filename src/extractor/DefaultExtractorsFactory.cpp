@@ -24,6 +24,7 @@
 #include <coral/extractor/container/AviExtractor.h>
 #include <coral/extractor/container/FlvExtractor.h>
 #include <coral/extractor/container/MatroskaExtractor.h>
+#include <coral/extractor/container/MpegPsExtractor.h>
 #include <coral/extractor/container/Mp4Extractor.h>
 #include <coral/extractor/container/OggExtractor.h>
 #include <coral/extractor/container/TsExtractor.h>
@@ -51,6 +52,10 @@ using ExtractorCreator = std::unique_ptr<AVExtractor> (*)();
 
 std::unique_ptr<AVExtractor> createMp4() {
   return std::make_unique<AVMp4Extractor>();
+}
+
+std::unique_ptr<AVExtractor> createMpegPs() {
+  return std::make_unique<AVMpegPsExtractor>();
 }
 
 std::unique_ptr<AVExtractor> createMatroska() {
@@ -128,6 +133,11 @@ ExtractorCreator creatorForFileType(const int fileType) {
   switch (fileType) {
     case FileTypes::MP4: {
       return &createMp4;
+    }
+    case FileTypes::PS: {
+      // The program stream of `.mpg` / `.vob`: the module reads it with its own extractor, and the
+      // period falls back to FFmpeg when the platform has no reader for it.
+      return &createMpegPs;
     }
     case FileTypes::MATROSKA: {
       return &createMatroska;
@@ -217,6 +227,7 @@ std::vector<std::unique_ptr<AVExtractor>> AVDefaultExtractorsFactory::createExtr
     &createJpeg,
     &createFlv,
     &createTs,
+    &createMpegPs,
     &createMp4,
     &createMatroska,
     &createOgg,

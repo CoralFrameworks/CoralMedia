@@ -292,6 +292,14 @@ public:
  */
 std::unique_ptr<ExtractorFactory> CreateBuiltinExtractorFactory();
 
+/**
+ * Creates the factory of the FFmpeg-based extractor, or null when the build has no FFmpeg.
+ *
+ * <p>It is what reads the containers that neither the extractors of the module nor the platform
+ * recognize, e.g. the MPEG program stream of a `.mpg` file.
+ */
+std::unique_ptr<ExtractorFactory> CreateFfmpegExtractorFactory();
+
 } // namespace coral
 
 #endif // CORAL_CODEC_EXTRACTOR_H

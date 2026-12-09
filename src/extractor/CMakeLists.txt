@@ -27,6 +27,7 @@ set(PUBLIC_HDRS
     ${PUBLIC_HDR_DIR}/coral/extractor/container/AviExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/FlvExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/MatroskaExtractor.h
+    ${PUBLIC_HDR_DIR}/coral/extractor/container/MpegPsExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/Mp4Extractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/OggExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/TsExtractor.h
@@ -76,6 +77,7 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/container/AviExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/FlvExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/MatroskaExtractor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/container/MpegPsExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/Mp4Extractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/OggExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/TsExtractor.cpp

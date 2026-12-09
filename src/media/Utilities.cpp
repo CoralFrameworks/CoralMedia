@@ -344,6 +344,7 @@ const std::map<std::string, VideoCodecType>& MediaUtils::availableVideoCodecType
     { MimeTypes::VIDEO_VP8, VideoCodecType::kVideoCodecTypeVP8 },
     { MimeTypes::VIDEO_VP9, VideoCodecType::kVideoCodecTypeVP9 },
     { MimeTypes::VIDEO_DOLBY_VISION, VideoCodecType::kVideoCodecTypeDolbyVision },
+    { MimeTypes::VIDEO_PRORES, VideoCodecType::kVideoCodecTypeProRes },
   };
   return sVideoCodecTypes;
 }
