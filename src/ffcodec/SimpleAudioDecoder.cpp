@@ -112,6 +112,9 @@ SimpleAudioDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer>& inputBuf
   int result = decodePacket(packet, resampledBuffer.get(), outputBufferSize);
   av_packet_unref(packet);
   if (result == CODEC_ERROR_OTHER) {
+    // No sample was produced for this packet yet (EAGAIN). An uninitialized output buffer queued with
+    // the packet's timestamp is an empty sample; release it as skipped so it is not played.
+    outputBuffer->shouldBeSkipped = true;
     return std::nullopt;
   } else if (result == CODEC_ERROR_INVALID_DATA) {
     outputBuffer->setFlags(AVBufferFlags::kDiscard);

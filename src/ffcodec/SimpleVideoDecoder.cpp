@@ -202,6 +202,11 @@ SimpleVideoDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer> &inputBuf
   int result = decodePacket(packet, outputBuffer);
   av_packet_unref(packet);
   if (result == CODEC_ERROR_OTHER) {
+    // The decoder has not produced a frame for this packet yet (EAGAIN: it buffers packets until it
+    // can reconstruct one). The output buffer is unpopulated but already carries the packet's
+    // timestamp; queueing it delivered a zeroed frame, which the YUV -> RGB conversion renders as a
+    // solid green first picture. Release it as skipped instead.
+    outputBuffer->shouldBeSkipped = true;
     return std::nullopt;
   } else if (result == CODEC_ERROR_INVALID_DATA) {
     outputBuffer->setFlags(AVBufferFlags::kDiscard);
