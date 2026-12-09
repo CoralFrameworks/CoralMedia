@@ -26,6 +26,13 @@ FfmpegVideoCodecFactory::FfmpegVideoCodecFactory() = default;
 FfmpegVideoCodecFactory::~FfmpegVideoCodecFactory() = default;
 
 bool FfmpegVideoCodecFactory::isSupportedCodec(const VideoCodecType codecType, bool decoder) {
+  // FFmpeg has no Dolby Vision decoder. Mapping the mime type to HEVC would decode only a base
+  // layer, and a profile 5 file has none (the result would be a green/purple picture). Reporting
+  // the codec unsupported keeps the platform VideoToolbox decoder as the only path instead of
+  // creating a fallback decoder that fails in init with "codec id is none".
+  if (codecType == VideoCodecType::kVideoCodecTypeDolbyVision) {
+    return false;
+  }
   return codecType != VideoCodecType::kVideoCodecTypeInvalid;
 }
 

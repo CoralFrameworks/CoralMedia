@@ -42,6 +42,12 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/VideoCodec.cpp
 )
 
+if (NOT CORAL_SUPPORTS_FFMPEG)
+  # ProgressiveMediaSource asks for the FFmpeg extractor of an MPEG program stream even in a build
+  # without ffcodec; the stub keeps the symbol resolvable and reports "unavailable".
+  list(APPEND SRCS ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegExtractorFallback.cpp)
+endif ()
+
 # ==================================================================================================
 # Platform code sources
 # ==================================================================================================

@@ -69,6 +69,20 @@ bool DarwinAudioDecoder::configure(const std::shared_ptr<MediaFormat>& format) {
     MINILOG_ERROR("failed to configure the audio decoder: invalid format: {}", format->toString());
     return false;
   }
+  // AudioConverter's MP3 decoder is not an MPEG-1/2 Layer II decoder: it opens, then rejects every
+  // MP2 packet. Let FFmpeg's mp2 decoder handle the program-stream audio instead.
+  if (mimeType == MimeTypes::AUDIO_MPEG_L1 || mimeType == MimeTypes::AUDIO_MPEG_L2) {
+    MINILOG_DEBUG("the platform audio decoder has no {} decoder; using FFmpeg", mimeType);
+    return false;
+  }
+  // AudioConverter accepts a 5.1 FLAC magic cookie but then rejects every packet ('bada'), and the
+  // renderer has already committed to this decoder by then. Reporting the format unsupported here
+  // is what lets the renderer's fallback try FFmpeg's FLAC decoder for multichannel files.
+  if (formatType == AudioFormatType::kAudioFormatTypeFlac && channelCount > 2) {
+    MINILOG_WARN("the platform FLAC decoder cannot decode {} channels; using the FFmpeg decoder",
+      channelCount);
+    return false;
+  }
 
   mInputAsbd = darwin::makeCompressedFormat(formatType, sampleRate, channelCount);
   mInputFramesPerPacket = mInputAsbd.mFramesPerPacket;

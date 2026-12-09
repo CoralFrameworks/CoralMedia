@@ -329,6 +329,10 @@ const std::map<std::string, AudioFormatType>& MediaUtils::availableAudioFormatTy
     { MimeTypes::AUDIO_AMR_WB, AudioFormatType::kAudioFormatTypeAMR_WB },
     { MimeTypes::AUDIO_FLAC, AudioFormatType::kAudioFormatTypeFlac },
     { MimeTypes::AUDIO_MPEG, AudioFormatType::kAudioFormatTypeMpeg3 },
+    // MPEG-1/2 Layer I/II audio shares the FFmpeg mp2/mp1 decoder with the MP3 family; without an
+    // entry here the codec type is Invalid and the audio track is skipped before FFmpeg is asked.
+    { MimeTypes::AUDIO_MPEG_L1, AudioFormatType::kAudioFormatTypeMpeg3 },
+    { MimeTypes::AUDIO_MPEG_L2, AudioFormatType::kAudioFormatTypeMpeg3 },
     { MimeTypes::AUDIO_AAC, AudioFormatType::kAudioFormatTypeMpeg4AAC },
     { MimeTypes::AUDIO_OPUS, AudioFormatType::kAudioFormatTypeOpus },
     { MimeTypes::AUDIO_VORBIS, AudioFormatType::kAudioFormatTypeVorbis },

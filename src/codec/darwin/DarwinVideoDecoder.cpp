@@ -147,7 +147,7 @@ CFMutableDictionaryRef createDecoderSpecification() {
 }
 
 /** Reports whether the session really decodes in hardware, which the request above does not guarantee. */
-bool isHardwareAccelerated(VTDecompressionSessionRef session) {
+bool sessionUsesHardwareAcceleration(VTDecompressionSessionRef session) {
   if (session == nullptr) {
     return false;
   }
@@ -928,7 +928,7 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
       mHardwareAccelerationLogged = true;
       // The session reports the decoder it uses only once it decodes, which is why the value is read
       // with the first frame rather than when the session was created.
-      mHardwareAccelerated.store(isHardwareAccelerated(mSession), std::memory_order_relaxed);
+      mHardwareAccelerated.store(sessionUsesHardwareAcceleration(mSession), std::memory_order_relaxed);
     }
     return frame;
   }
