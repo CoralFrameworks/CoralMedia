@@ -23,11 +23,87 @@
 
 #include <libyuv.h>
 
-namespace coral {
+#include <libavutil/hwcontext.h>
 
-SimpleVideoDecoder::SimpleVideoDecoder() : SimpleDecoder(NUM_BUFFERS, NUM_BUFFERS) {
+#include <cctype>
+#include <string>
+#include <vector>
+
+namespace coral {
+namespace {
+
+/** A hardware device type the FFmpeg decoder is probed with. */
+struct HardwareCandidate {
+  AVHWDeviceType type;
+};
+
+std::string lowerCase(std::string text) {
+  for (char& character: text) {
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  }
+  return text;
+}
+
+/**
+ * The order the accelerators are probed in.
+ *
+ * VAAPI first because it is the common Linux accelerator (Intel, AMD), CUDA second because the
+ * NVDEC path of the proprietary NVIDIA driver is exposed through CUDA. The probe only asks the
+ * decoder for a device type it implements and then tries to open the device, so a machine without
+ * one simply keeps the software decoder.
+ */
+std::vector<HardwareCandidate> hardwareCandidates(const std::string& mode) {
+  if (mode == "vaapi") return { { AV_HWDEVICE_TYPE_VAAPI } };
+  if (mode == "cuda" || mode == "nvdec") return { { AV_HWDEVICE_TYPE_CUDA } };
+  if (mode == "vdpau") return { { AV_HWDEVICE_TYPE_VDPAU } };
+  if (mode == "vulkan") return { { AV_HWDEVICE_TYPE_VULKAN } };
+  return { { AV_HWDEVICE_TYPE_VAAPI }, { AV_HWDEVICE_TYPE_CUDA } };
+}
+
+/**
+ * Finds the hardware frame format @p codec supports for @p type.
+ *
+ * Only a device-context configuration is accepted: this decoder owns the device and wants the
+ * frames for itself, which is what `AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX` describes.
+ */
+bool findHardwarePixelFormat(const AVCodec* codec, const AVHWDeviceType type,
+    AVPixelFormat* pixelFormat) {
+  for (int index = 0;; ++index) {
+    const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
+    if (config == nullptr) {
+      return false;
+    }
+    if (config->device_type == type &&
+        (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
+      *pixelFormat = config->pix_fmt;
+      return true;
+    }
+  }
+}
+
+/** Picks the hardware format the decoder was configured with; falls back to what FFmpeg offered. */
+AVPixelFormat selectHardwareFormat(AVCodecContext* context, const AVPixelFormat* formats) {
+  const auto* decoder = static_cast<const SimpleVideoDecoder*>(context->opaque);
+  if (decoder != nullptr) {
+    const AVPixelFormat wanted = decoder->hardwarePixelFormat();
+    for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
+      if (*format == wanted) {
+        return *format;
+      }
+    }
+  }
+  return formats[0];
+}
+
+} // namespace anonymous
+
+SimpleVideoDecoder::SimpleVideoDecoder(const bool preferHardware)
+        : SimpleDecoder(NUM_BUFFERS, NUM_BUFFERS), mPreferHardware(preferHardware) {
   mCacheFrame = std::unique_ptr<AVFrame, AVFrameDeleter>(av_frame_alloc());
   mCachePacket = std::unique_ptr<AVPacket, AVPacketDeleter>(av_packet_alloc());
+  if (mPreferHardware) {
+    mHwFrame = std::unique_ptr<AVFrame, AVFrameDeleter>(av_frame_alloc());
+  }
 }
 
 void SimpleVideoDecoder::configure(const std::shared_ptr<MediaFormat> &format) {
@@ -136,6 +212,12 @@ SimpleVideoDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer> &inputBuf
 }
 
 void SimpleVideoDecoder::onRelease() {
+  mHardwareActive.store(false);
+  mHwPixelFormat = AV_PIX_FMT_NONE;
+  mHwDeviceType = AV_HWDEVICE_TYPE_NONE;
+  mHwDeviceContext.reset();
+  mHwFrame.reset();
+  mName = "FfmpegVideoDecoder";
   mCodecContext.reset();
 }
 
@@ -307,20 +389,88 @@ void SimpleVideoDecoder::initDecoder(const std::shared_ptr<MediaFormat> &format)
     memset(codecContext->extradata + extradata.size(), 0, AV_INPUT_BUFFER_PADDING_SIZE);
   }
 
+  // The hardware device has to be installed before avcodec_open2: the decoder picks its output
+  // format through get_format() while it opens. When no device works the context stays untouched
+  // and FFmpeg decodes in software, so a machine without a usable accelerator still plays.
+  mHwPixelFormat = AV_PIX_FMT_NONE;
+  if (mPreferHardware) {
+    setupHardwareDecoder(codec, codecContext);
+  }
+
   // open video decoder
   if ((ret = avcodec_open2(codecContext, codec, nullptr)) < 0) {
     MINILOG_ERROR("Failed to open video decoder, result: {}", ffErrorString(ret));
+    mHwPixelFormat = AV_PIX_FMT_NONE;
     releaseCodecContext(codecContext);
     codecContext = nullptr;
     return;
   }
 
+  mHardwareActive.store(false);
+  mName = "FfmpegVideoDecoder";
   mCodecContext.reset(codecContext);
 }
 
 void SimpleVideoDecoder::resetDecoder() {
   mCodecContext.reset();
   initDecoder(mInputFormat);
+}
+
+void SimpleVideoDecoder::setupHardwareDecoder(const AVCodec* codec, AVCodecContext* context) {
+  // `CORAL_FORCE_FFMPEG_VIDEO` is the user's "software decoding" preference; it must win over the
+  // automatic probe, otherwise the setting would not do what the settings panel says.
+  if (std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr) {
+    MINILOG_DEBUG("software decoding was requested; the hardware decoder is not probed");
+    return;
+  }
+  std::string mode = "auto";
+  if (const char* requested = std::getenv("CORAL_HW_DECODE");
+      requested != nullptr && *requested != '\0') {
+    mode = lowerCase(requested);
+  }
+  if (mode == "off" || mode == "none" || mode == "software" || mode == "0") {
+    return;
+  }
+  std::string device;
+  if (const char* configured = std::getenv("CORAL_HW_DEVICE");
+      configured != nullptr && *configured != '\0') {
+    device = configured;
+  }
+  for (const HardwareCandidate& candidate: hardwareCandidates(mode)) {
+    AVPixelFormat pixelFormat = AV_PIX_FMT_NONE;
+    if (!findHardwarePixelFormat(codec, candidate.type, &pixelFormat)) {
+      continue;
+    }
+    if (!mHwDeviceContext || mHwDeviceType != candidate.type) {
+      AVBufferRef* created = nullptr;
+      const char* deviceName = device.empty() ? nullptr : device.c_str();
+      const int result = av_hwdevice_ctx_create(&created, candidate.type, deviceName, nullptr, 0);
+      if (result < 0) {
+        MINILOG_DEBUG("hardware decoder {} is unavailable: {}",
+          av_hwdevice_get_type_name(candidate.type), ffErrorString(result));
+        continue;
+      }
+      mHwDeviceContext.reset(created);
+      mHwDeviceType = candidate.type;
+    }
+    context->hw_device_ctx = av_buffer_ref(mHwDeviceContext.get());
+    if (context->hw_device_ctx == nullptr) {
+      mHwDeviceContext.reset();
+      mHwDeviceType = AV_HWDEVICE_TYPE_NONE;
+      continue;
+    }
+    // get_format() reads the chosen format back through opaque; releaseCodecContext() must not
+    // interpret opaque as a sws context (it no longer does).
+    context->opaque = this;
+    context->get_format = selectHardwareFormat;
+    mHwPixelFormat = pixelFormat;
+    MINILOG_INFO("hardware video decoder: {} ({})",
+      av_hwdevice_get_type_name(candidate.type),
+      device.empty() ? "default device" : device);
+    return;
+  }
+  MINILOG_DEBUG("no hardware video decoder for {}; FFmpeg decodes in software",
+    avcodec_get_name(context->codec_id));
 }
 
 int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_ptr<AVPixelBuffer> &outputBuffer) {
@@ -345,7 +495,10 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
     return result == AVERROR_INVALIDDATA ? CODEC_ERROR_INVALID_DATA : CODEC_ERROR_OTHER;
   }
 
-  auto frame = mCacheFrame.get();
+  // A hardware decoder hands over a frame that lives on the device; it is received separately and
+  // copied into mCacheFrame below, so the rest of this method only ever sees system memory.
+  const bool receivingHardwareFrame = mHwPixelFormat != AV_PIX_FMT_NONE && mHwFrame != nullptr;
+  auto frame = receivingHardwareFrame ? mHwFrame.get() : mCacheFrame.get();
   av_frame_unref(frame);
   result = avcodec_receive_frame(mCodecContext.get(), frame);
   if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
@@ -363,8 +516,38 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
   }
   if (result < 0) {
     av_frame_unref(mCacheFrame.get());
+    if (receivingHardwareFrame) av_frame_unref(mHwFrame.get());
     MINILOG_ERROR("Failed to call avcodec_receive_frame: {}", ffErrorString(result));
     return CODEC_ERROR_INVALID_DATA;
+  }
+
+  if (receivingHardwareFrame) {
+    if (mHwFrame->format == mHwPixelFormat) {
+      av_frame_unref(mCacheFrame.get());
+      const int transfer = av_hwframe_transfer_data(mCacheFrame.get(), mHwFrame.get(), 0);
+      if (transfer < 0) {
+        MINILOG_ERROR("Failed to copy the hardware frame back to system memory: {}",
+          ffErrorString(transfer));
+        av_frame_unref(mHwFrame.get());
+        return CODEC_ERROR_INVALID_DATA;
+      }
+      av_frame_copy_props(mCacheFrame.get(), mHwFrame.get());
+      av_frame_unref(mHwFrame.get());
+      if (!mHardwareActive.exchange(true)) {
+        MINILOG_INFO("the hardware decoder produced its first frame ({} -> {})",
+          av_hwdevice_get_type_name(mHwDeviceType),
+          av_get_pix_fmt_name(static_cast<AVPixelFormat>(mCacheFrame->format)));
+        mName = std::string("FfmpegVideoDecoder (") +
+                av_hwdevice_get_type_name(mHwDeviceType) + ")";
+      }
+    } else {
+      // The device was opened but this stream ended up in a software format (a profile the
+      // accelerator does not implement). Keep the frame and report software to the player.
+      av_frame_unref(mCacheFrame.get());
+      av_frame_move_ref(mCacheFrame.get(), mHwFrame.get());
+      mName = "FfmpegVideoDecoder";
+      mHardwareActive.store(false);
+    }
   }
 
   if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
@@ -485,11 +668,8 @@ void SimpleVideoDecoder::releaseCodecContext(AVCodecContext *context) {
     return;
   }
 
-  SwsContext *swsContext;
-  if ((swsContext = (SwsContext *)context->opaque)) {
-    sws_freeContext(swsContext);
-    context->opaque = nullptr;
-  }
+  // `opaque` belongs to the decoder instance: get_format() reads the configured hardware format
+  // through it. The sws context is a member of this decoder, not a codec-context attachment.
   avcodec_free_context(&context);
 }
 

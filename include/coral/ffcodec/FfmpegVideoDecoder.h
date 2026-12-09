@@ -27,7 +27,12 @@ namespace coral {
 
 class FfmpegVideoDecoder final: public VideoDecoder {
 public:
-  FfmpegVideoDecoder();
+  /**
+   * @param preferHardware Let FFmpeg use a hardware decoder (VAAPI, CUDA/NVDEC) and copy the frames
+   *     back to system memory. Only the Linux factory sets it: on Windows and Apple the platform
+   *     decoder owns the hardware path, and this class is the software fallback.
+   */
+  explicit FfmpegVideoDecoder(bool preferHardware = false);
 
   ~FfmpegVideoDecoder() override;
 
@@ -57,6 +62,8 @@ public:
   const std::shared_ptr<MediaFormat>&getOutputFormat() const override;
 
   char const *getName() const override;
+
+  [[nodiscard]] bool isHardwareAccelerated() const override;
 
   void setOutputStartTimeUs(int64_t outputStartTimeUs) override;
 

@@ -143,21 +143,34 @@ public:
   }
 
   void flush() {
-    std::unique_lock<std::mutex> lock(pending_lock_);
-    requestEof = false;
-    flushed = true;
-    skippedOutputBufferCount = 0;
-    if (dequeuedInputBuffer != nullptr) {
-      releaseInputBufferInternal(std::move(dequeuedInputBuffer));
-      dequeuedInputBuffer = nullptr;
+    // The output buffers have to be released *after* the lock is dropped: release() calls back into
+    // recycleBuffer() -> releaseOutputBuffer(), which takes pending_lock_ again. Releasing them while
+    // holding the lock made flush() deadlock the calling thread, which is what turned a seek or a
+    // paused frame step into a playback thread that never stops. This is the same defect that was
+    // fixed in process(); flush() carried a second copy of it.
+    std::deque<std::shared_ptr<O>> releasedOutputBuffers;
+    {
+      std::unique_lock<std::mutex> lock(pending_lock_);
+      requestEof = false;
+      flushed = true;
+      skippedOutputBufferCount = 0;
+      if (dequeuedInputBuffer != nullptr) {
+        releaseInputBufferInternal(std::move(dequeuedInputBuffer));
+        dequeuedInputBuffer = nullptr;
+      }
+      while (!queuedInputBuffers.empty()) {
+        releaseInputBufferInternal(queuedInputBuffers.front());
+        queuedInputBuffers.pop_front();
+      }
+      while (!queuedOutputBuffers.empty()) {
+        releasedOutputBuffers.push_back(std::move(queuedOutputBuffers.front()));
+        queuedOutputBuffers.pop_front();
+      }
     }
-    while (!queuedInputBuffers.empty()) {
-      releaseInputBufferInternal(queuedInputBuffers.front());
-      queuedInputBuffers.pop_front();
-    }
-    while (!queuedOutputBuffers.empty()) {
-      queuedOutputBuffers.front()->release();
-      queuedOutputBuffers.pop_front();
+    for (auto& outputBuffer: releasedOutputBuffers) {
+      if (outputBuffer != nullptr) {
+        outputBuffer->release();
+      }
     }
   }
 

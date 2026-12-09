@@ -23,7 +23,9 @@
 #include <coral/media/PacketBuffer.h>
 #include <coral/media/PixelBuffer.h>
 
+#include <atomic>
 #include <memory>
+#include <string>
 
 namespace coral {
 
@@ -33,6 +35,12 @@ namespace coral {
 class SimpleVideoDecoder final : public SimpleDecoder<AVPacketBuffer, AVPixelBuffer>,
                                  public AVPixelBuffer::Owner<AVPixelBuffer> {
 public:
+  /**
+   * @param preferHardware Ask FFmpeg for a hardware decoder (VAAPI, CUDA/NVDEC) and copy its frames
+   *     back into system memory. A host without a usable device keeps the software decoder; the
+   *     decision is made by configure(), so construction never fails.
+   */
+  explicit SimpleVideoDecoder(bool preferHardware = false);
 
 private:
   /** The number of input and output buffers. */
@@ -66,9 +74,26 @@ private:
   int mSwsSourceWidth = 0;
   int mSwsSourceHeight = 0;
 
-public:
-  SimpleVideoDecoder();
+  /** Whether configure() should ask FFmpeg for a hardware decoder. */
+  bool mPreferHardware = false;
+  /** The hardware device the frames are decoded on, owned by this decoder. */
+  struct AVBufferRefDeleter {
+    void operator()(AVBufferRef* buffer) const {
+      if (buffer != nullptr) av_buffer_unref(&buffer);
+    }
+  };
+  std::unique_ptr<AVBufferRef, AVBufferRefDeleter> mHwDeviceContext;
+  /** The device type mHwDeviceContext was opened for; reused across a reset/seek. */
+  AVHWDeviceType mHwDeviceType = AV_HWDEVICE_TYPE_NONE;
+  /** The pixel format a hardware frame carries (AV_PIX_FMT_NONE when software). */
+  AVPixelFormat mHwPixelFormat = AV_PIX_FMT_NONE;
+  /** Receives a hardware frame before it is copied into mCacheFrame. */
+  std::unique_ptr<AVFrame, AVFrameDeleter> mHwFrame;
+  /** The name reported to the player, including the accelerator when one is active. */
+  std::string mName = "FfmpegVideoDecoder";
+  std::atomic<bool> mHardwareActive{ false };
 
+public:
   void configure(const std::shared_ptr<MediaFormat> &format) override;
 
   void recycleBuffer(std::shared_ptr<AVPixelBuffer> outputBuffer) override;
@@ -77,9 +102,12 @@ public:
     return mOutputFormat;
   }
 
-  const char *getName() const override {
-    return "FfmpegVideoDecoder";
-  }
+  const char *getName() const override { return mName.c_str(); }
+
+  [[nodiscard]] bool isHardwareAccelerated() const { return mHardwareActive.load(); }
+
+  /** The hardware pixel format the decoder was configured with, or AV_PIX_FMT_NONE. */
+  [[nodiscard]] AVPixelFormat hardwarePixelFormat() const { return mHwPixelFormat; }
 
 protected:
   std::shared_ptr<AVPacketBuffer> createInputBuffer() override;
@@ -94,6 +122,12 @@ protected:
 
 private:
   void initDecoder(const std::shared_ptr<MediaFormat> &format);
+
+  /**
+   * Selects and opens a hardware device for @p codec when the environment allows it, and installs
+   * the get_format callback on @p context. Leaves the context untouched when no device works.
+   */
+  void setupHardwareDecoder(const AVCodec *codec, AVCodecContext *context);
 
   void resetDecoder();
 

@@ -240,9 +240,15 @@ FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
   // HEVC goes to FFmpeg by default: the Media Foundation HEVC transform on this class of machine
   // accepts the stream but rejects every sample (0xC00D3E8C), and its fallback frames cannot reach
   // the zero-copy input anyway. `CORAL_HEVC_MFT=1` opts back into the platform decoder.
-  const bool forceSoftware = std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr ||
-                             (codecType == VideoCodecType::kVideoCodecTypeHevc &&
-                              std::getenv("CORAL_HEVC_MFT") == nullptr);
+  // The HEVC default is a Windows workaround: the Media Foundation HEVC transform of that class of
+  // machine rejects every sample, so HEVC starts on FFmpeg. On Linux the FFmpeg decoder is the only
+  // decoder and it may use NVDEC, so forcing software there would disable the hardware path.
+  bool forceSoftware = std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr;
+#if defined(WINDOWS) || defined(WIN32)
+  forceSoftware = forceSoftware ||
+                  (codecType == VideoCodecType::kVideoCodecTypeHevc &&
+                   std::getenv("CORAL_HEVC_MFT") == nullptr);
+#endif
   MINILOG_DEBUG("video decoder factory: codecType={} forceSoftware={} builtinSupported={} softwareSupported={}",
     static_cast<int>(codecType), forceSoftware ? 1 : 0,
     builtinFactory->isSupportedCodec(codecType, true) ? 1 : 0,

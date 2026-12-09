@@ -41,7 +41,16 @@ FfmpegVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
   if (!isSupportedCodec(codecType, true)) {
     return {};
   }
-  return std::make_unique<FfmpegVideoDecoder>();
+  // Linux has no Coral platform decoder, so FFmpeg is also the hardware decoder there: hand it the
+  // hardware request when the caller asked for one and let the decoder probe the accelerator. It
+  // falls back to software internally when the device cannot be opened.
+  bool preferHardware = false;
+#if defined(__linux__)
+  preferHardware = manufacturer == CodecManufacturer::kHardware;
+#else
+  static_cast<void>(manufacturer);
+#endif
+  return std::make_unique<FfmpegVideoDecoder>(preferHardware);
 }
 
 std::unique_ptr<VideoEncoder>

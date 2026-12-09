@@ -55,8 +55,8 @@ void decryptInputPacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
 } // namespace
 
 
-FfmpegVideoDecoder::FfmpegVideoDecoder() {
-  decoder = std::make_unique<SimpleVideoDecoder>();
+FfmpegVideoDecoder::FfmpegVideoDecoder(const bool preferHardware) {
+  decoder = std::make_unique<SimpleVideoDecoder>(preferHardware);
 }
 
 FfmpegVideoDecoder::~FfmpegVideoDecoder() {
@@ -124,6 +124,10 @@ const std::shared_ptr<MediaFormat>& FfmpegVideoDecoder::getOutputFormat() const 
 
 char const* FfmpegVideoDecoder::getName() const {
   return decoder->getName();
+}
+
+bool FfmpegVideoDecoder::isHardwareAccelerated() const {
+  return decoder->isHardwareAccelerated();
 }
 
 void FfmpegVideoDecoder::setOutputStartTimeUs(int64_t outputStartTimeUs) {
