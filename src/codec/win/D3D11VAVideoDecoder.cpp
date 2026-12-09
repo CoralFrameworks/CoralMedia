@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -252,6 +253,12 @@ bool D3D11VAVideoDecoder::parseCodecSpecificData() {
     return false;
   }
   for (const auto& blob: mInputFormat->csdList()) {
+    if (getenv("CORALPLAYER_DUMP_DXVA") != nullptr) {
+      MINILOG_INFO("csd blob size={} first={} second={} ppsPrefixed={}", static_cast<int>(blob.size()),
+        blob.empty() ? -1 : static_cast<int>(blob[0]),
+        blob.size() < 2 ? -1 : static_cast<int>(blob[1]),
+        blob.size() >= 2 && blob[0] + 1 == blob.size() && (blob[1] & 0x1f) == 8 ? 1 : 0);
+    }
     std::vector<d3d11va::Sps> spsList;
     std::vector<d3d11va::Pps> ppsList;
     d3d11va::parseParameterSets(blob, spsList, ppsList);
@@ -270,10 +277,12 @@ bool D3D11VAVideoDecoder::parseCodecSpecificData() {
 }
 
 bool D3D11VAVideoDecoder::selectDecoderProfile() {
-  const GUID candidates[] = {
-    kH264VldNoFgt,
-    kH264VldFgt,
-  };
+  const GUID noFgt = kH264VldNoFgt;
+  const GUID fgt = kH264VldFgt;
+  // A driver may decode one H.264 profile correctly and the other incorrectly; the decoder can be
+  // pointed at the FGT profile to tell the two apart.
+  const bool preferFgt = getenv("CORALPLAYER_FORCE_H264_FGT") != nullptr;
+  const GUID candidates[] = { preferFgt ? fgt : noFgt, preferFgt ? noFgt : fgt };
   bool found = false;
   for (const auto& candidate: candidates) {
     BOOL supported = FALSE;
@@ -318,8 +327,9 @@ bool D3D11VAVideoDecoder::selectDecoderProfile() {
     MINILOG_DEBUG("the H.264 decode profile has no short slice control configuration");
     return false;
   }
-  MINILOG_DEBUG("the D3D11VA decoder profile is selected: {}x{}, bitstream mode {}", mCodedWidth, mCodedHeight,
-          mDecoderConfig.ConfigBitstreamRaw);
+  MINILOG_DEBUG("the D3D11VA decoder profile is selected: {}x{}, bitstream mode {}, profile={}", mCodedWidth,
+          mCodedHeight, mDecoderConfig.ConfigBitstreamRaw,
+          IsEqualGUID(mDecoderGuid, kH264VldNoFgt) ? "noFGT" : "FGT");
   return true;
 }
 
@@ -495,6 +505,9 @@ bool D3D11VAVideoDecoder::ensureCodec() {
   MINILOG_DEBUG("D3D11VA SPS: {}x{} coded {}x{} poc={} log2fn={} log2poc={} maxref={} reorder={}", sps.width,
           sps.height, sps.codedWidth, sps.codedHeight, sps.picOrderCntType, sps.log2MaxFrameNum,
           sps.log2MaxPicOrderCntLsb, sps.maxNumRefFrames, sps.maxNumReorderFrames);
+  MINILOG_DEBUG("D3D11VA geometry: mbs={}x{} frameMbsOnly={} chroma={} depth={}/{}",
+          sps.picWidthInMbs, sps.picHeightInMapUnits, sps.frameMbsOnly ? 1 : 0, sps.chromaFormatIdc,
+          sps.bitDepthLuma, sps.bitDepthChroma);
   MINILOG_DEBUG("D3D11VA PPS: id={} entropy={} weighted={} bipred={} deblock={} refs={}/{} 8x8={}", pps.id,
           pps.entropyCoding, pps.weightedPred, pps.weightedBipredIdc, pps.deblockingFilterControlPresent,
           pps.numRefIdxL0DefaultActiveMinus1, pps.numRefIdxL1DefaultActiveMinus1, pps.transform8x8Mode);
@@ -738,6 +751,7 @@ void D3D11VAVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> input
     return;
   }
   if (!decodeAccessUnit(inputBuffer->array(), size, inputBuffer->timeUs(), inputBuffer->isKeyFrame())) {
+    mDecodeError = true;
     MINILOG_WARN("the D3D11VA decoder dropped an H.264 access unit");
   }
 }
@@ -876,6 +890,13 @@ bool D3D11VAVideoDecoder::decodeAccessUnit(const uint8_t* data, const size_t siz
       d3d11va::Pps pps;
       if (d3d11va::parsePps(rbsp, pps)) {
         mPpsMap[pps.id] = pps;
+        if (getenv("CORALPLAYER_DUMP_DXVA") != nullptr) {
+          MINILOG_INFO("parsed PPS id={} entropy={} weighted={}/{} refs={}/{} 8x8={} deblock={} chromaQp={} size={}",
+            pps.id, pps.entropyCoding ? 1 : 0, pps.weightedPred ? 1 : 0, pps.weightedBipredIdc,
+            pps.numRefIdxL0DefaultActiveMinus1, pps.numRefIdxL1DefaultActiveMinus1,
+            pps.transform8x8Mode ? 1 : 0, pps.deblockingFilterControlPresent ? 1 : 0,
+            pps.chromaQpIndexOffset, static_cast<int>(rbsp.size()));
+        }
       }
     }
   }
@@ -1050,6 +1071,7 @@ bool D3D11VAVideoDecoder::decodePicture(const std::vector<d3d11va::NalUnit>& sli
   fillReferenceLists(mSps, pictureParameters, slot, firstHeader);
 
   if (!submitFrame(pictureParameters, slices, slot)) {
+    mDecodeError = true;
     return false;
   }
 
@@ -1088,7 +1110,36 @@ bool D3D11VAVideoDecoder::submitFrame(DXVA_PicParams_H264& pictureParameters,
 
   const int macroblocks =
           mSps.picWidthInMbs * (mSps.frameMbsOnly ? mSps.picHeightInMapUnits : mSps.picHeightInMapUnits * 2);
-
+  if (getenv("CORALPLAYER_DUMP_DXVA") != nullptr) {
+    static std::atomic<int> logged{ 0 };
+    if (logged.fetch_add(1) < 3) {
+      MINILOG_INFO("dxva a: mbs={} frame_num={} poc_type={} log2fn={} log2poc={}", macroblocks,
+        static_cast<int>(pictureParameters.frame_num),
+        static_cast<int>(pictureParameters.pic_order_cnt_type),
+        static_cast<int>(pictureParameters.log2_max_frame_num_minus4),
+        static_cast<int>(pictureParameters.log2_max_pic_order_cnt_lsb_minus4));
+      MINILOG_INFO("dxva b: qp={} qs={} cqp={} cqp2={} refs0={} refs1={}",
+        static_cast<int>(pictureParameters.pic_init_qp_minus26),
+        static_cast<int>(pictureParameters.pic_init_qs_minus26),
+        static_cast<int>(pictureParameters.chroma_qp_index_offset),
+        static_cast<int>(pictureParameters.second_chroma_qp_index_offset),
+        static_cast<int>(pictureParameters.num_ref_idx_l0_active_minus1),
+        static_cast<int>(pictureParameters.num_ref_idx_l1_active_minus1));
+      MINILOG_INFO("dxva c: intra={} entropy={} t8x8={} deblock={} refflag={} chroma={}",
+        static_cast<int>(pictureParameters.IntraPicFlag),
+        static_cast<int>(pictureParameters.entropy_coding_mode_flag),
+        static_cast<int>(pictureParameters.transform_8x8_mode_flag),
+        static_cast<int>(pictureParameters.deblocking_filter_control_present_flag),
+        static_cast<int>(pictureParameters.RefPicFlag),
+        static_cast<int>(pictureParameters.chroma_format_idc));
+      MINILOG_INFO("dxva d: wpred={} wbipred={} mbaff={} depth={} status={}",
+        static_cast<int>(pictureParameters.weighted_pred_flag),
+        static_cast<int>(pictureParameters.weighted_bipred_idc),
+        static_cast<int>(pictureParameters.MbaffFrameFlag),
+        static_cast<int>(pictureParameters.bit_depth_luma_minus8),
+        static_cast<int>(pictureParameters.StatusReportFeedbackNumber));
+    }
+  }
   HRESULT result = mVideoContext->DecoderBeginFrame(mVideoDecoder.Get(), mDecodeSlots[slot].view.Get(), 0, nullptr);
   if (result == E_PENDING) {
     for (int attempt = 0; attempt < 50 && result == E_PENDING; ++attempt) {
@@ -1146,7 +1197,12 @@ bool D3D11VAVideoDecoder::submitFrame(DXVA_PicParams_H264& pictureParameters,
       success = false;
     } else {
       auto* const bitstream = static_cast<uint8_t*>(bufferData);
-      for (size_t index = 0; index < slices.size(); ++index) {
+      // The layout follows FFmpeg's `commit_bitstream_and_slice_buffer`: 3-byte start codes, slices
+      // appended without gaps, and the final block padded to a multiple of 128 bytes with the
+      // padding counted in the last slice. Both the driver's DataSize (which must be 128-byte
+      // aligned) and its slice parser depend on this, and deviating from it produced garbage
+      // pictures for some streams.
+      for (size_t index = 0; index < slices.size() && success; ++index) {
         const auto& unit = slices[index];
         const size_t required = 3 + unit.size;
         if (bitstreamWritten + required > bufferSize) {
@@ -1163,16 +1219,12 @@ bool D3D11VAVideoDecoder::submitFrame(DXVA_PicParams_H264& pictureParameters,
         sliceControl[index].wBadSliceChopping = 0;
         bitstreamWritten += static_cast<UINT>(required);
       }
-      if (success) {
-        // The driver wants the bitstream padded to a 128 byte boundary; the padding belongs to the
-        // last slice so that the driver reads it as part of that slice.
+      if (success && !sliceControl.empty()) {
         const UINT padding = (128 - (bitstreamWritten % 128)) % 128;
         if (bitstreamWritten + padding <= bufferSize) {
           std::memset(bitstream + bitstreamWritten, 0, padding);
           bitstreamWritten += padding;
-          if (!sliceControl.empty()) {
-            sliceControl.back().SliceBytesInBuffer += padding;
-          }
+          sliceControl.back().SliceBytesInBuffer += padding;
         }
       }
       mVideoContext->ReleaseDecoderBuffer(mVideoDecoder.Get(), D3D11_VIDEO_DECODER_BUFFER_BITSTREAM);
@@ -1194,15 +1246,17 @@ bool D3D11VAVideoDecoder::submitFrame(DXVA_PicParams_H264& pictureParameters,
 
   if (success) {
     D3D11_VIDEO_DECODER_BUFFER_DESC descriptions[4];
-    fillBufferDesc(descriptions[0], D3D11_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS,
+    UINT descriptionCount = 0;
+    fillBufferDesc(descriptions[descriptionCount++], D3D11_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS,
             static_cast<UINT>(sizeof(pictureParameters)), 0);
-    fillBufferDesc(descriptions[1], D3D11_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX,
+    fillBufferDesc(descriptions[descriptionCount++], D3D11_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX,
             static_cast<UINT>(sizeof(qmatrix)), 0);
-    fillBufferDesc(descriptions[2], D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, bitstreamWritten,
+    fillBufferDesc(descriptions[descriptionCount++], D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, bitstreamWritten,
             static_cast<UINT>(macroblocks));
-    fillBufferDesc(descriptions[3], D3D11_VIDEO_DECODER_BUFFER_SLICE_CONTROL,
-            static_cast<UINT>(sliceControl.size() * sizeof(DXVA_Slice_H264_Short)), static_cast<UINT>(macroblocks));
-    result = mVideoContext->SubmitDecoderBuffers(mVideoDecoder.Get(), 4, descriptions);
+    fillBufferDesc(descriptions[descriptionCount++], D3D11_VIDEO_DECODER_BUFFER_SLICE_CONTROL,
+            static_cast<UINT>(sliceControl.size() * sizeof(DXVA_Slice_H264_Short)),
+            static_cast<UINT>(macroblocks));
+    result = mVideoContext->SubmitDecoderBuffers(mVideoDecoder.Get(), descriptionCount, descriptions);
     if (FAILED(result)) {
       MINILOG_WARN("the D3D11VA decoder rejected the frame: {}", WmfMediaUtils::hresultToString(result));
       success = false;

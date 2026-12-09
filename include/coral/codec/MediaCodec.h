@@ -236,6 +236,15 @@ public:
   ~VideoDecoder() override;
 
   /**
+   * Returns true once the decoder rejected input it cannot handle. The fallback wrapper uses this
+   * to switch to its software decoder instead of waiting for an output buffer that never arrives.
+   * A healthy decoder always returns false.
+   */
+  [[nodiscard]] virtual bool hasDecodeError() const {
+    return false;
+  }
+
+  /**
    * Configures a component.
    *
    * @param format The format of the input data (decoder) or the desired format of the output data (encoder).

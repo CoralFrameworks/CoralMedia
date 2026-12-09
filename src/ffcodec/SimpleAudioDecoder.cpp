@@ -36,6 +36,19 @@ SimpleAudioDecoder::SimpleAudioDecoder(
 void SimpleAudioDecoder::configure(const std::shared_ptr<MediaFormat>& format) {
   codecName = FfmpegUtils::getCodecName(format->getMimeType());
   extraData = getExtraData(format->getMimeType(), format->csdList());
+  if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
+    std::string head;
+    const auto& csd = format->csdList();
+    const size_t shown = csd.empty() ? 0 : std::min<size_t>(csd[0].size(), 16);
+    for (size_t i = 0; i < shown; ++i) {
+      char byte[4];
+      std::snprintf(byte, sizeof(byte), "%02x", csd[0][i]);
+      head += byte;
+    }
+    MINILOG_INFO("audio decoder debug: mime={} csd={} extra={} head={} channels={} rate={}",
+      format->getMimeType(), csd.size(), extraData.size(), head, format->getChannelCount(),
+      format->getSampleRate());
+  }
   auto sampleFormat = outputFloat ? AudioSampleFormat::kFloat : AudioSampleFormat::kInt16;
   outputConfig = AudioConfiguration(format->getSampleRate(), format->getChannelCount(), sampleFormat);
   outputBufferSize =
@@ -78,11 +91,16 @@ SimpleAudioDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer>& inputBuf
     return Error("Failed to find decoder or no sample to decode");
   }
 
-  // copy data to packet
+  // The packet must own a copy with FFmpeg's zeroed padding: the decoders' bitstream readers look
+  // past the last byte, and pointing straight into the sample buffer made Opus (and any format
+  // whose reader over-reads) fail with "Invalid data".
   auto packet = cachePacket.get();
   av_packet_unref(packet);
-  packet->data = inputBuffer->array();
-  packet->size = inputBuffer->size();
+  const int packetSize = static_cast<int>(inputBuffer->size());
+  if (packetSize <= 0 || av_new_packet(packet, packetSize) < 0) {
+    return Error("Failed to allocate the audio decoder packet");
+  }
+  std::memcpy(packet->data, inputBuffer->array(), static_cast<size_t>(packetSize));
   // convert pts to decoder context's time base
   packet->dts = packet->pts =
       av_rescale_q(inputBuffer->timeUs(), AVRational{1, AV_TIME_BASE}, mCodecContext->time_base);

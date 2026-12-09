@@ -324,16 +324,27 @@ private:
       }
     }
 
-    std::unique_lock<std::mutex> lock(pending_lock_);
-    if (flushed) {
+    // The output buffer must be released *after* the lock is dropped: releasing it calls back into
+    // recycleBuffer() -> releaseOutputBuffer(), which takes pending_lock_ again. Releasing it while
+    // holding the lock deadlocked the decoder thread (std::mutex throws in Debug, the wait hangs in
+    // Release), which is what made a flushed VP9 stream take ten seconds to tear down.
+    bool releaseOutput = false;
+    {
+      std::unique_lock<std::mutex> lock(pending_lock_);
+      if (flushed) {
+        releaseOutput = true;
+      } else if (outputBuffer->shouldBeSkipped) {
+        skippedOutputBufferCount++;
+        releaseOutput = true;
+      } else {
+        outputBuffer->skippedOutputBufferCount = skippedOutputBufferCount;
+        skippedOutputBufferCount = 0;
+        queueOutputBufferInternal(outputBuffer);
+      }
+    }
+    if (releaseOutput) {
       outputBuffer->release();
-    } else if (outputBuffer->shouldBeSkipped) {
-      skippedOutputBufferCount++;
-      outputBuffer->release();
-    } else {
-      outputBuffer->skippedOutputBufferCount = skippedOutputBufferCount;
-      skippedOutputBufferCount = 0;
-      queueOutputBufferInternal(outputBuffer);
+      outputBuffer = nullptr;
     }
     // Make the input buffer available again.
     releaseInputBufferInternal(inputBuffer);

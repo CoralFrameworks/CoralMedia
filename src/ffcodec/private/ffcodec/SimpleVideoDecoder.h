@@ -59,6 +59,12 @@ private:
   std::unique_ptr<SwsContext, SwsContextDeleter> pSwsContext;
   std::unique_ptr<AVFrame, AVFrameDeleter> mCacheFrame;
   std::unique_ptr<AVPacket, AVPacketDeleter> mCachePacket;
+  /** NAL length prefix size read from the HEVC configuration record (1..4 bytes, 0 when unknown). */
+  int mNalLengthSize = 0;
+  /** Source format/size the current sws context was built for; the context is rebuilt on change. */
+  int mSwsSourceFormat = -1;
+  int mSwsSourceWidth = 0;
+  int mSwsSourceHeight = 0;
 
 public:
   SimpleVideoDecoder();

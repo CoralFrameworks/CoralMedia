@@ -462,12 +462,13 @@ bool BitReader::moreRbspData() const noexcept {
   for (size_t index = mSize; index > 0; --index) {
     const uint8_t byte = mData[index - 1];
     if (byte != 0) {
-      int bit = 7;
-      while (bit >= 0 && ((byte >> bit) & 1U) == 0) {
-        --bit;
+      // The last set bit of the RBSP is the *lowest* set bit of its last non-zero byte: scanning
+      // from the most significant bit instead finds the highest set bit, which sits before the
+      // data still to read (a PPS ending in 0xCB was reported as having no transform_8x8 flag).
+      int bit = 0;
+      while (bit < 8 && ((byte >> bit) & 1U) == 0) {
+        ++bit;
       }
-      // `bit` counts from the least significant bit; the reader counts the bits from the most
-      // significant one, which is the position of the last set bit of this byte in the stream.
       lastSetBit = (index - 1) * 8 + static_cast<size_t>(7 - bit);
       found = true;
       break;
@@ -1124,20 +1125,25 @@ void parseParameterSets(const std::vector<uint8_t>& blob, std::vector<Sps>& sps,
 
   // An `AVCDecoderConfigurationRecord` carries the parameter sets in its own length prefixed form.
   if (blob.size() >= 7 && blob[0] == 1) {
-    const int lengthSize = (blob[4] & 0x03) + 1;
+    // The sample framing's length size lives in the low two bits of byte 4, but the parameter sets
+    // inside the record are always prefixed with a 16-bit length (`sequenceParameterSetLength` /
+    // `pictureParameterSetLength`). Using the sample length size here read 4 bytes where 2 are
+    // written, which truncated the parameter sets — a PPS cut short reports the default transform
+    // (no 8x8) and the driver then decodes the picture with the wrong residual transform.
+    constexpr size_t kRecordLengthSize = 2;
     size_t offset = 6;
     const size_t spsCount = blob[5] & 0x1f;
     std::vector<NalUnit> units;
     const auto readRecordUnits = [&](const size_t count) {
       for (size_t index = 0; index < count; ++index) {
-        if (offset + static_cast<size_t>(lengthSize) > blob.size()) {
+        if (offset + kRecordLengthSize > blob.size()) {
           return;
         }
         size_t length = 0;
-        for (int i = 0; i < lengthSize; ++i) {
-          length = (length << 8) | blob[offset + static_cast<size_t>(i)];
+        for (size_t i = 0; i < kRecordLengthSize; ++i) {
+          length = (length << 8) | blob[offset + i];
         }
-        offset += static_cast<size_t>(lengthSize);
+        offset += kRecordLengthSize;
         if (length == 0 || offset + length > blob.size()) {
           return;
         }

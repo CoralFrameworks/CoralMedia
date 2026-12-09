@@ -722,6 +722,7 @@ void WmfVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuff
     return;
   }
   if (FAILED(result)) {
+    mDecodeError = true;
     WmfMediaUtils::handleHresult(nullptr, result, "the video decoder rejected the input sample");
     return;
   }
@@ -736,6 +737,7 @@ bool WmfVideoDecoder::pushInputSamples() {
     }
     mPendingInputSamples.pop_front();
     if (FAILED(result)) {
+      mDecodeError = true;
       WmfMediaUtils::handleHresult(nullptr, result,
         "the video decoder rejected the input sample");
     }
@@ -851,6 +853,7 @@ std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::dequeueDecodedFrame() {
     }
     if (FAILED(result) || sample == nullptr) {
       if (FAILED(result)) {
+        mDecodeError = true;
         WmfMediaUtils::handleHresult(nullptr, result, "failed to decode the video frame");
       }
       return nullptr;

@@ -100,6 +100,14 @@ public:
     return "WmfVideoDecoder";
   }
 
+  /**
+   * True once the MFT rejected an input sample. The fallback wrapper uses this to switch to the
+   * software decoder instead of waiting for an output buffer that never arrives.
+   */
+  [[nodiscard]] bool hasDecodeError() const override {
+    return mDecodeError;
+  }
+
   /** True when the MFT negotiated a hardware output type for the current stream. */
   [[nodiscard]] bool isHardwareAccelerated() const override { return mHardwareOutput; }
 
@@ -242,6 +250,8 @@ private:
 
   /** Whether the first key frame already received the codec private data. */
   bool mSequenceHeaderPrepended = false;
+  /** Set when the MFT rejected an input sample; drives the software-decoder fallback. */
+  bool mDecodeError = false;
 
   mutable std::mutex mPendingLock;
   std::deque<std::shared_ptr<AVPixelBuffer>> mAvailableBuffers;

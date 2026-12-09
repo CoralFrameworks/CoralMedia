@@ -104,7 +104,15 @@ public:
       history_.clear();
       return output;
     }
-    if (active_ == primary_.get() && !switched_ && outputs_ == 0 && queued_ >= 16) {
+    // A platform decoder that rejects input (HEVC on some drivers returns MF_E_INVALIDMEDIATYPE)
+    // never produces an output buffer, so waiting for the "no frame after N samples" heuristic would
+    // leave the picture black. Switch as soon as the decoder reports the error.
+    const bool primaryFailed =
+      active_ == primary_.get() && !switched_ && primary_->hasDecodeError();
+    if (primaryFailed) {
+      MINILOG_INFO("video decoder factory: the primary decoder reported an error, switching to the software decoder");
+    }
+    if (active_ == primary_.get() && !switched_ && (primaryFailed || (outputs_ == 0 && queued_ >= 16))) {
       switchToSecondary();
       output = active_->dequeueOutputBuffer();
       if (output != nullptr) {
@@ -127,6 +135,11 @@ public:
     return active_->getOutputFormat();
   }
 
+  [[nodiscard]] bool hasDecodeError() const override {
+    return (primary_ != nullptr && primary_->hasDecodeError()) ||
+           (secondary_ != nullptr && secondary_->hasDecodeError());
+  }
+
   [[nodiscard]] const char* getName() const override {
     // Reporting the active decoder rather than this wrapper's name is what makes the statistics
     // panel and the decoder-initialized log show the decoder that is really running; a fallback
@@ -146,6 +159,7 @@ public:
 
 private:
   void switchToSecondary() {
+    MINILOG_INFO("video decoder factory: switchToSecondary (queued={} outputs={})", queued_, outputs_);
     switched_ = true;
     secondary_->flush();
     secondary_->start();
@@ -223,7 +237,16 @@ FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
   if (secure) {
     return builtinFactory->createVideoDecoder(codecType, manufacturer, true);
   }
-  const bool forceSoftware = std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr;
+  // HEVC goes to FFmpeg by default: the Media Foundation HEVC transform on this class of machine
+  // accepts the stream but rejects every sample (0xC00D3E8C), and its fallback frames cannot reach
+  // the zero-copy input anyway. `CORAL_HEVC_MFT=1` opts back into the platform decoder.
+  const bool forceSoftware = std::getenv("CORAL_FORCE_FFMPEG_VIDEO") != nullptr ||
+                             (codecType == VideoCodecType::kVideoCodecTypeHevc &&
+                              std::getenv("CORAL_HEVC_MFT") == nullptr);
+  MINILOG_DEBUG("video decoder factory: codecType={} forceSoftware={} builtinSupported={} softwareSupported={}",
+    static_cast<int>(codecType), forceSoftware ? 1 : 0,
+    builtinFactory->isSupportedCodec(codecType, true) ? 1 : 0,
+    softwareFactory != nullptr && softwareFactory->isSupportedCodec(codecType, true) ? 1 : 0);
   if (forceSoftware && softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
     return softwareFactory->createVideoDecoder(codecType, manufacturer, false);
   }

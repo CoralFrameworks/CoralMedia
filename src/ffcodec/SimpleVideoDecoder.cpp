@@ -64,15 +64,56 @@ SimpleVideoDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer> &inputBuf
     }
   }
 
+  if (mCodecContext == nullptr) {
+    // initDecoder() could not create a decoder for this stream (unknown codec, unsupported profile or
+    // a missing FFmpeg codec). Return an error instead of dereferencing the null context.
+    return Error("no video decoder for this stream");
+  }
+
   // The packet must own its data: the decoder keeps a reference to it after avcodec_send_packet
   // returns, and the renderer reuses the input buffer for the next frame.
   auto packet = mCachePacket.get();
   av_packet_unref(packet);
   const int size = static_cast<int>(inputBuffer->size());
-  if (av_new_packet(packet, size) < 0) {
-    return Error("Failed to allocate the decoder packet");
+  if (mNalLengthSize > 0 && size > 0) {
+    // AVCC -> Annex-B. FFmpeg's HEVC decoder only parses raw H.265 NAL units, and the extractor
+    // hands the samples over with length prefixes.
+    std::vector<uint8_t> annexB;
+    annexB.reserve(static_cast<size_t>(size) + 16);
+    const auto* data = inputBuffer->array();
+    int offset = 0;
+    bool converted = true;
+    while (offset + mNalLengthSize <= size) {
+      uint32_t length = 0;
+      for (int i = 0; i < mNalLengthSize; ++i) {
+        length = (length << 8) | data[offset + i];
+      }
+      offset += mNalLengthSize;
+      if (length == 0 || offset + static_cast<int>(length) > size) {
+        converted = false;
+        break;
+      }
+      annexB.insert(annexB.end(), {0, 0, 0, 1});
+      annexB.insert(annexB.end(), data + offset, data + offset + length);
+      offset += static_cast<int>(length);
+    }
+    if (converted && offset == size && !annexB.empty()) {
+      if (av_new_packet(packet, static_cast<int>(annexB.size())) < 0) {
+        return Error("Failed to allocate the decoder packet");
+      }
+      std::memcpy(packet->data, annexB.data(), annexB.size());
+    } else {
+      if (av_new_packet(packet, size) < 0) {
+        return Error("Failed to allocate the decoder packet");
+      }
+      std::memcpy(packet->data, inputBuffer->array(), static_cast<size_t>(size));
+    }
+  } else {
+    if (av_new_packet(packet, size) < 0) {
+      return Error("Failed to allocate the decoder packet");
+    }
+    std::memcpy(packet->data, inputBuffer->array(), static_cast<size_t>(size));
   }
-  std::memcpy(packet->data, inputBuffer->array(), static_cast<size_t>(size));
 
   // convert pts to decoder context's time base
   auto pts = inputBuffer->timeUs();
@@ -202,12 +243,60 @@ void SimpleVideoDecoder::initDecoder(const std::shared_ptr<MediaFormat> &format)
         extradata.insert(extradata.end(), pps.begin(), pps.end());
       }
     }
-    if (extradata.empty()) {
+    const bool hevc = format->getMimeType() == MimeTypes::VIDEO_H265;
+    if (hevc) {
+      // The MP4 extractor hands HEVC parameter sets as an `hvcC` record while the packets stay in
+      // the length prefixed (AVCC) form. FFmpeg's HEVC decoder expects a raw Annex-B stream: feed it
+      // Annex-B extradata here and convert every packet in `decodeBuffer`. The NAL length size also
+      // comes from the record, so the conversion knows how wide each length prefix is.
+      std::vector<uint8_t> annexB;
+      for (const auto& buffer : csdBuffers) {
+        if (buffer.size() < 23 || buffer[0] != 1) {
+          continue;
+        }
+        mNalLengthSize = (buffer[21] & 0x03) + 1;
+        size_t offset = 22;
+        const size_t arrayCount = buffer[offset++];
+        for (size_t array = 0; array < arrayCount && offset + 3 <= buffer.size(); ++array) {
+          ++offset;  // array_completeness + reserved + NAL_unit_type
+          const size_t nalCount = (static_cast<size_t>(buffer[offset]) << 8) | buffer[offset + 1];
+          offset += 2;
+          for (size_t nal = 0; nal < nalCount; ++nal) {
+            if (offset + 2 > buffer.size()) {
+              break;
+            }
+            const size_t length = (static_cast<size_t>(buffer[offset]) << 8) | buffer[offset + 1];
+            offset += 2;
+            if (length == 0 || offset + length > buffer.size()) {
+              break;
+            }
+            annexB.insert(annexB.end(), {0, 0, 0, 1});
+            annexB.insert(annexB.end(), buffer.begin() + static_cast<std::ptrdiff_t>(offset),
+              buffer.begin() + static_cast<std::ptrdiff_t>(offset + length));
+            offset += length;
+          }
+        }
+      }
+      if (!annexB.empty()) {
+        extradata = std::move(annexB);
+      }
+    }    if (extradata.empty()) {
       for (const auto& buffer : csdBuffers) {
         extradata.insert(extradata.end(), buffer.begin(), buffer.end());
       }
     }
     codecContext->extradata_size = static_cast<int>(extradata.size());
+    if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
+      const size_t shown = std::min<size_t>(extradata.size(), 12);
+      std::string head;
+      for (size_t i = 0; i < shown; ++i) {
+        char byte[4];
+        std::snprintf(byte, sizeof(byte), "%02x", extradata[i]);
+        head += byte;
+      }
+      MINILOG_INFO("decoder debug: extradata size={} head={} pixelFormat={} mime={}", extradata.size(), head,
+        static_cast<int>(format->getPixelFormat()), format->getMimeType());
+    }
     codecContext->extradata = (uint8_t *)av_malloc(extradata.size() + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!codecContext->extradata) {
       releaseCodecContext(codecContext);
@@ -235,6 +324,13 @@ void SimpleVideoDecoder::resetDecoder() {
 }
 
 int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_ptr<AVPixelBuffer> &outputBuffer) {
+  if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
+    static int calls = 0;
+    if (calls++ < 5) {
+      MINILOG_INFO("decoder debug: decodePacket call {} size={}", calls,
+        inputPacket != nullptr ? inputPacket->size : -1);
+    }
+  }
   int result;
 
   // Sends video packet to decode
@@ -252,6 +348,12 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
   auto frame = mCacheFrame.get();
   av_frame_unref(frame);
   result = avcodec_receive_frame(mCodecContext.get(), frame);
+  if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
+    static int receives = 0;
+    if (receives++ < 5) {
+      MINILOG_INFO("decoder debug: receive_frame result={}", result);
+    }
+  }
   if (result == AVERROR(EAGAIN)) {
     // VP9/AV1 buffer packets until a frame can be reconstructed. This is not an invalid frame.
     return CODEC_ERROR_OTHER;
@@ -265,10 +367,26 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
     return CODEC_ERROR_INVALID_DATA;
   }
 
+  if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
+    static int logged = 0;
+    if (logged++ < 3) {
+      MINILOG_INFO("decoder debug: frame format={} size={}x{} linesize={}/{}/{}", mCacheFrame->format,
+        mCacheFrame->width, mCacheFrame->height, mCacheFrame->linesize[0], mCacheFrame->linesize[1],
+        mCacheFrame->linesize[2]);
+    }
+  }
   // Copy to output buffer
   auto timeUs = av_rescale_q(mCacheFrame->pts, mCodecContext->time_base, AVRational{1, AV_TIME_BASE});
   outputBuffer->timeUs(timeUs);
   auto frameType = outputBuffer->getFormat();
+  if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
+    static int logged = 0;
+    if (logged++ < 3) {
+      MINILOG_INFO("decoder debug: frame={} out={} frameSize={}x{} outSize={}x{}", mCacheFrame->format,
+        static_cast<int>(frameType), mCacheFrame->width, mCacheFrame->height, outputBuffer->width(),
+        outputBuffer->height());
+    }
+  }
   if (mCacheFrame->format == AV_PIX_FMT_NV12) {
     if (frameType == PixelFormat::kFormatNV12) {
       auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
@@ -319,13 +437,21 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
     cacheFrame->format = AV_PIX_FMT_YUV420P;
     av_image_alloc(cacheFrame->data, cacheFrame->linesize, cacheFrame->width,
         cacheFrame->height, AV_PIX_FMT_YUV420P, 1);
+    if (pSwsContext == nullptr || mSwsSourceFormat != mCacheFrame->format ||
+        mSwsSourceWidth != mCacheFrame->width || mSwsSourceHeight != mCacheFrame->height) {
+      pSwsContext.reset(sws_getContext(mCacheFrame->width, mCacheFrame->height,
+          (AVPixelFormat)mCacheFrame->format, cacheFrame->width, cacheFrame->height,
+          AV_PIX_FMT_YUV420P, SWS_BICUBIC, nullptr, nullptr, nullptr));
+      mSwsSourceFormat = mCacheFrame->format;
+      mSwsSourceWidth = mCacheFrame->width;
+      mSwsSourceHeight = mCacheFrame->height;
+    }
     if (pSwsContext == nullptr) {
-      auto swsContext =
-          sws_getContext(mCacheFrame->width, mCacheFrame->height,
-              (AVPixelFormat)mCacheFrame->format, cacheFrame->width,
-              cacheFrame->height, AV_PIX_FMT_YUV420P, SWS_BICUBIC,
-              nullptr, nullptr, nullptr);
-      pSwsContext.reset(swsContext);
+      MINILOG_ERROR("no converter for pixel format {}", mCacheFrame->format);
+      av_freep(&cacheFrame->data[0]);
+      av_frame_free(&cacheFrame);
+      av_frame_unref(mCacheFrame.get());
+      return CODEC_ERROR_INVALID_DATA;
     }
     sws_scale(pSwsContext.get(), mCacheFrame->data, mCacheFrame->linesize, 0,
         cacheFrame->height, cacheFrame->data, cacheFrame->linesize);
@@ -347,6 +473,7 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
           buffer->mutableDataV(), buffer->strideV(),
           buffer->width(), buffer->height());
     }
+    av_freep(&cacheFrame->data[0]);
     av_frame_free(&cacheFrame);
   }
   av_frame_unref(mCacheFrame.get());

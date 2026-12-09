@@ -112,11 +112,18 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
 
   [[nodiscard]] const char* getName() const override { return "D3D11VAVideoDecoder"; }
 
+  [[nodiscard]] bool hasDecodeError() const override {
+    return mDecodeError || (mFallback != nullptr && mFallback->hasDecodeError());
+  }
+
   /** True while the D3D11VA path is active; false after the decoder fell back to Media Foundation. */
   [[nodiscard]] bool isHardwareAccelerated() const override { return mHardwareDecoding; }
 
   /** Whether this decoder can decode @p type through D3D11VA. */
   [[nodiscard]] static bool isSupported(VideoCodecType type);
+
+  /** True once an access unit could not be decoded; drives the application-level fallback. */
+  bool mDecodeError = false;
 
   private:
   /** One output view of the decode texture array. */
