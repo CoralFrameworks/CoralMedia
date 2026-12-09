@@ -34,7 +34,16 @@ elseif (ANDROID)
   set(_ffmpeg_arch "${ANDROID_ABI}")
 elseif (APPLE)
   set(_ffmpeg_platform "apple")
-  if (CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+  # CMAKE_OSX_ARCHITECTURES is empty for a native single-architecture build, which is the normal
+  # CoralPlayer build on an Apple Silicon or Intel host; read the host processor then. A universal
+  # build is not a layout this package provides, so the first named architecture wins.
+  if (CMAKE_OSX_ARCHITECTURES)
+    if (CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+      set(_ffmpeg_arch "arm64")
+    else ()
+      set(_ffmpeg_arch "x86_64")
+    endif ()
+  elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     set(_ffmpeg_arch "arm64")
   else ()
     set(_ffmpeg_arch "x86_64")
@@ -86,10 +95,15 @@ elseif (ANDROID)
 elseif (APPLE)
   file(GLOB _ffmpeg_libs
     "${_ffmpeg_dir}/libav*.dylib"
-    "${_ffmpeg_dir}/libav*.a")
+    "${_ffmpeg_dir}/libsw*.dylib"
+    "${_ffmpeg_dir}/libav*.a"
+    "${_ffmpeg_dir}/libsw*.a")
   if (NOT _ffmpeg_libs)
     message(FATAL_ERROR "FFmpegConfig: no libraries under ${_ffmpeg_dir}")
   endif ()
+  # The dylibs resolve through @rpath; expose their directory so the application can copy them into
+  # CoralPlayer.app/Contents/Frameworks (the executable already carries @executable_path/../Frameworks).
+  set(FFMPEG_LIB_DIR "${_ffmpeg_dir}" CACHE PATH "Directory with the FFmpeg shared libraries")
   set_property(TARGET FFmpeg::ffmpeg PROPERTY
     INTERFACE_LINK_LIBRARIES "${_ffmpeg_libs}")
 else ()

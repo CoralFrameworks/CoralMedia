@@ -28,3 +28,15 @@ the same FFmpeg 9.1 source with the FfmpegBuilder scripts of this workspace:
   required at build time of the player.
 - A GLIBC 2.43 build must not replace this tree: pin the release runner to an older distribution
   (`.github/workflows/build.yml` uses ubuntu-24.04) instead.
+
+## macOS arm64 package (2026-12)
+
+Built from the same FFmpeg 9.1 source with `FfmpegBuilder/scripts/build-macos.sh`:
+
+- Toolchain: Apple clang 21.0.0, deployment target macOS 13.3, install names `@rpath/libav*`;
+- AV1: libdav1d 1.5.5 built statically from source (FFmpeg 9's native `av1` decoder is
+  hardware-only); the package has no separate dav1d dylib;
+- The package lives under `apple/arm64/`; `CoralPlayer.app` copies the dylibs into
+  `Contents/Frameworks` and resolves them through `@executable_path/../Frameworks`;
+- Hardware acceleration stays on the platform VideoToolbox path; the FFmpeg package is the software
+  fallback for Matroska/WebM, VP8/VP9/AV1, Ogg/Opus/Vorbis and MPEG-PS.

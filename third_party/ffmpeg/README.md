@@ -11,6 +11,8 @@ windows/<arch>/include  FFmpeg public headers
 windows/<arch>/         import libraries, DLLs and the MinGW runtime DLLs
 linux/<arch>/include    FFmpeg public headers
 linux/<arch>/           shared FFmpeg libraries
+apple/<arch>/include    FFmpeg public headers
+apple/<arch>/           @rpath dylibs (linked with a static libdav1d for AV1)
 cmake/FFmpegConfig.cmake imported FFmpeg::ffmpeg target
 BUILD_INFO.txt          version and build settings
 ```
