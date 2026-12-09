@@ -82,11 +82,18 @@ HttpDataSourceBase::HttpDataSourceBase(Parameters parameters) noexcept
 HttpDataSourceBase::~HttpDataSourceBase() { close(); }
 
 int HttpDataSourceBase::getResponseCode() const {
-  return connection_ != nullptr ? connection_->getResponseCode() : 0;
+  if (connection_ != nullptr) {
+    const int code = connection_->getResponseCode();
+    if (code > 0) {
+      lastResponseCode_ = code;
+    }
+  }
+  return lastResponseCode_;
 }
 
 bool HttpDataSourceBase::open(const std::string& uri) {
   close();
+  lastResponseCode_ = 0;
 
   auto connection = createConnection(uri);
   if (connection == nullptr) {
@@ -96,6 +103,9 @@ bool HttpDataSourceBase::open(const std::string& uri) {
   uri_ = uri;
   // The first request reads the media from its beginning and reports its length.
   if (!openRequest(0)) {
+    // `close()` drops the connection, so the status of the failed response is kept here: the caller
+    // reports it to the user and the shell classifies the failure from it.
+    lastResponseCode_ = getResponseCode();
     close();
     return false;
   }
@@ -131,6 +141,7 @@ bool HttpDataSourceBase::openRequest(const long position) {
   // was asked from its beginning.
   if (statusCode != 200 && statusCode != 206) {
     MINILOG_ERROR("the server answered {} for {}", statusCode, uri_);
+    lastResponseCode_ = statusCode;
     closeRequest();
     return false;
   }

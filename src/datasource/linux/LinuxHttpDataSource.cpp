@@ -19,11 +19,11 @@
  *
  * The Linux http data source.
  *
- * The development image does not ship libcurl headers, while the runtime does ship the `curl`
- * command. The connection therefore performs one request with the command and leaves the response in
- * a private temporary file; HttpDataSourceBase still owns the range/window strategy. The command is
- * invoked with an argv-style quoted command line and every URL/header is single-quoted, so a URL that
- * contains shell metacharacters cannot inject a second command.
+ * libcurl performs the requests when its development headers were present at build time (the normal
+ * packaging path: the player then depends on the distribution's libcurl). A build without the
+ * headers keeps a fallback that drives the runtime `curl` command and leaves each response in a
+ * private temporary file, so an image with only the command line tool can still play a network
+ * source. Either way HttpDataSourceBase owns the range/window strategy.
  */
 
 #include "HttpDataSourceBase.h"
@@ -43,6 +43,10 @@
 
 #include <minilog/log.h>
 #include <unistd.h>
+
+#if defined(CORAL_HAVE_LIBCURL)
+#include <curl/curl.h>
+#endif
 
 namespace coral {
 
@@ -215,12 +219,179 @@ private:
   std::map<std::string, std::string> responseHeaders_;
 };
 
+#if defined(CORAL_HAVE_LIBCURL)
+
+/**
+ * The connection of a build that links libcurl.
+ *
+ * <p>Compared with the command line fallback it keeps the easy handle (and therefore its connection
+ * pool) between the range requests of a media, and it never writes the response to the filesystem:
+ * the body is collected in memory, which is what a segment of a few megabytes wants.
+ */
+class LibcurlConnection final : public HttpDataSourceBase::Connection {
+public:
+  LibcurlConnection(std::string uri, AVHttpDataSource::Parameters parameters)
+          : uri_(std::move(uri)), parameters_(std::move(parameters)) {
+    static const bool initialized = [] {
+      curl_global_init(CURL_GLOBAL_DEFAULT);
+      return true;
+    }();
+    static_cast<void>(initialized);
+    handle_ = curl_easy_init();
+  }
+
+  ~LibcurlConnection() override {
+    closeRequest();
+    if (handle_ != nullptr) {
+      curl_easy_cleanup(handle_);
+      handle_ = nullptr;
+    }
+  }
+
+  bool openRequest(const long position, const std::string& headers) override {
+    closeRequest();
+    if (handle_ == nullptr) {
+      return false;
+    }
+    std::string range = std::to_string(position) + "-";
+    std::istringstream headerStream(headers);
+    std::string header;
+    while (std::getline(headerStream, header)) {
+      if (!header.empty() && header.back() == '\r') header.pop_back();
+      if (header.empty()) continue;
+      if (header.rfind("Range:", 0) == 0) {
+        range = trim(header.substr(6));
+        const auto bytes = range.find("bytes=");
+        if (bytes != std::string::npos) range = range.substr(bytes + 6);
+        continue;
+      }
+      requestHeaders_ = curl_slist_append(requestHeaders_, header.c_str());
+    }
+    curl_easy_setopt(handle_, CURLOPT_URL, uri_.c_str());
+    curl_easy_setopt(handle_, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(handle_, CURLOPT_CONNECTTIMEOUT_MS,
+      static_cast<long>(parameters_.connectTimeoutMs));
+    // A DASH/Smooth segment can take longer than an HLS one on a slow link.
+    curl_easy_setopt(handle_, CURLOPT_TIMEOUT_MS,
+      static_cast<long>(std::max<int64_t>(30000, parameters_.readTimeoutMs)));
+    // A server that accepts the request and then stops sending must not keep the load (and the
+    // player's teardown) blocked for the whole timeout: a transfer that moves less than a byte per
+    // second for five seconds is treated as stalled, which is what turns "the stream died" into a
+    // retry instead of a hang.
+    curl_easy_setopt(handle_, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(handle_, CURLOPT_LOW_SPEED_TIME, 5L);
+    curl_easy_setopt(handle_, CURLOPT_RANGE, range.c_str());
+    curl_easy_setopt(handle_, CURLOPT_HTTPHEADER, requestHeaders_);
+    curl_easy_setopt(handle_, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(handle_, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(handle_, CURLOPT_WRITEFUNCTION, onBody);
+    curl_easy_setopt(handle_, CURLOPT_WRITEDATA, this);
+    curl_easy_setopt(handle_, CURLOPT_HEADERFUNCTION, onHeader);
+    curl_easy_setopt(handle_, CURLOPT_HEADERDATA, this);
+
+    body_.clear();
+    bodyOffset_ = 0;
+    responseHeaders_.clear();
+    responseCode_ = 0;
+    const CURLcode result = curl_easy_perform(handle_);
+    if (result != CURLE_OK) {
+      MINILOG_ERROR("libcurl failed to read {}: {}", uri_, curl_easy_strerror(result));
+      closeRequest();
+      return false;
+    }
+    long code = 0;
+    curl_easy_getinfo(handle_, CURLINFO_RESPONSE_CODE, &code);
+    responseCode_ = static_cast<int>(code);
+    return true;
+  }
+
+  long read(uint8_t* buffer, const size_t length) override {
+    if (buffer == nullptr || bodyOffset_ >= body_.size()) {
+      return 0;
+    }
+    const size_t available = body_.size() - bodyOffset_;
+    const size_t count = std::min(available, length);
+    std::memcpy(buffer, body_.data() + bodyOffset_, count);
+    bodyOffset_ += count;
+    return static_cast<long>(count);
+  }
+
+  void closeRequest() override {
+    body_.clear();
+    bodyOffset_ = 0;
+    responseHeaders_.clear();
+    responseCode_ = 0;
+    if (requestHeaders_ != nullptr) {
+      curl_slist_free_all(requestHeaders_);
+      requestHeaders_ = nullptr;
+    }
+    if (handle_ != nullptr) {
+      curl_easy_setopt(handle_, CURLOPT_HTTPHEADER, static_cast<curl_slist*>(nullptr));
+      curl_easy_reset(handle_);
+    }
+  }
+
+  [[nodiscard]] int getResponseCode() const override { return responseCode_; }
+
+  [[nodiscard]] std::string getResponseHeader(const std::string& name) const override {
+    const auto found = responseHeaders_.find(toLower(name));
+    return found != responseHeaders_.end() ? found->second : std::string();
+  }
+
+private:
+  static size_t onBody(char* data, size_t size, size_t count, void* userdata) {
+    auto* self = static_cast<LibcurlConnection*>(userdata);
+    self->body_.append(data, size * count);
+    return size * count;
+  }
+
+  static size_t onHeader(char* data, size_t size, size_t count, void* userdata) {
+    auto* self = static_cast<LibcurlConnection*>(userdata);
+    std::string line(data, size * count);
+    if (!line.empty() && line.back() == '\n') line.pop_back();
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("HTTP/", 0) == 0) {
+      // A redirect chain has several status lines; the last one is the response we consume.
+      const auto codeStart = line.find(' ');
+      if (codeStart != std::string::npos) {
+        try {
+          self->responseCode_ = std::stoi(line.substr(codeStart + 1));
+        } catch (...) {
+        }
+      }
+      self->responseHeaders_.clear();
+      return size * count;
+    }
+    const auto separator = line.find(':');
+    if (separator != std::string::npos) {
+      self->responseHeaders_[toLower(trim(line.substr(0, separator)))] =
+          trim(line.substr(separator + 1));
+    }
+    return size * count;
+  }
+
+  std::string uri_;
+  AVHttpDataSource::Parameters parameters_;
+  CURL* handle_ = nullptr;
+  curl_slist* requestHeaders_ = nullptr;
+  std::string body_;
+  size_t bodyOffset_ = 0;
+  int responseCode_ = 0;
+  std::map<std::string, std::string> responseHeaders_;
+};
+
+#endif // CORAL_HAVE_LIBCURL
+
 class LinuxHttpDataSource final : public HttpDataSourceBase {
 public:
   explicit LinuxHttpDataSource(Parameters parameters) : HttpDataSourceBase(std::move(parameters)) {}
 
   [[nodiscard]] std::unique_ptr<Connection> createConnection(const std::string& uri) override {
+#if defined(CORAL_HAVE_LIBCURL)
+    return std::make_unique<LibcurlConnection>(uri, getParameters());
+#else
     return std::make_unique<CurlCliConnection>(uri, getParameters());
+#endif
   }
 };
 

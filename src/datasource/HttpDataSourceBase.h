@@ -137,6 +137,12 @@ private:
   /** The position of the first byte of the window. */
   long windowStart_ = 0;
 
+  /**
+   * The HTTP status of the last response, kept after the connection drops it: a failed open closes
+   * the connection, and the status is what the caller reports.
+   */
+  mutable int lastResponseCode_ = 0;
+
   /** The number of bytes the window holds. */
   size_t windowLength_ = 0;
 

@@ -44,11 +44,12 @@ elseif (APPLE)
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinHttpDataSource.mm
   )
 elseif (UNIX AND NOT ANDROID)
-  # The development image ships the curl command but not libcurl headers; the Linux connection
-  # drives that command and leaves the range/window strategy to HttpDataSourceBase.
+  # libcurl is the normal Linux connection; a build whose image only has the `curl` command keeps a
+  # fallback that drives it (see LinuxHttpDataSource.cpp).
   list(APPEND SRCS
       ${CMAKE_CURRENT_SOURCE_DIR}/linux/LinuxHttpDataSource.cpp
   )
+  find_package(CURL QUIET)
 else ()
   list(APPEND SRCS
       ${CMAKE_CURRENT_SOURCE_DIR}/UnsupportedHttpDataSource.cpp
@@ -89,6 +90,13 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 add_library(${TARGET} OBJECT ${PUBLIC_HDRS} ${PRIVATE_HDRS} ${SRCS})
 target_include_directories(${TARGET} PUBLIC ${PUBLIC_HDR_DIR})
 target_link_libraries(${TARGET} PRIVATE minilog)
+
+if (UNIX AND NOT APPLE AND NOT ANDROID AND CURL_FOUND)
+  # The connection is verified at build time, so the fallback that shells out to `curl` is only
+  # compiled into an image that cannot link libcurl.
+  target_compile_definitions(${TARGET} PRIVATE CORAL_HAVE_LIBCURL=1)
+  target_link_libraries(${TARGET} PRIVATE CURL::libcurl)
+endif ()
 if (ANDROID)
   target_link_libraries(${TARGET} PRIVATE jni)
 endif ()

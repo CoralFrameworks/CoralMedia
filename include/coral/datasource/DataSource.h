@@ -90,6 +90,15 @@ public:
    */
   [[nodiscard]] virtual bool isOpen() const = 0;
 
+  /**
+   * Returns the HTTP status of the response that made the open fail, or 0 when the failure was not
+   * an HTTP one.
+   *
+   * <p>The transport keeps it after a failed open so the media period can report "HTTP 404" instead
+   * of a generic failure, which is what lets the shell classify a not-found stream as terminal.
+   */
+  [[nodiscard]] virtual int getResponseCode() const { return 0; }
+
 protected:
   AVDataSource() = default;
 };
@@ -228,6 +237,8 @@ public:
 
   [[nodiscard]] bool isOpen() const override;
 
+  [[nodiscard]] int getResponseCode() const override { return lastHttpResponseCode_; }
+
 private:
   /**
    * The factory of the http data source of the platform, i.e. of the data source an {@code http} or
@@ -238,6 +249,8 @@ private:
 
   std::shared_ptr<AVDataSource> delegate_;
   std::string uri_;
+  /** The status of the last delegated HTTP open, kept after the delegate closed its request. */
+  int lastHttpResponseCode_ = 0;
 };
 
 /**

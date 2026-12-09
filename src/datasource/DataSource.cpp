@@ -23,6 +23,8 @@
 #include <coral/datasource/DataSource.h>
 #include <coral/datasource/HttpDataSource.h>
 
+#include <minilog/log.h>
+
 #if defined(__ANDROID__)
 #include <coral/datasource/AndroidDataSource.h>
 #endif
@@ -298,9 +300,18 @@ bool AVDefaultDataSource::open(const std::string& uri) {
     std::shared_ptr<AVHttpDataSource> httpDataSource =
       httpDataSourceFactory_ != nullptr ? httpDataSourceFactory_->create(AVHttpDataSource::Parameters())
                                         : nullptr;
-    if (httpDataSource == nullptr || !httpDataSource->open(uri)) {
+    MINILOG_DEBUG("default data source: uri={} factory={} datasource={}", uri,
+      httpDataSourceFactory_ != nullptr ? 1 : 0, httpDataSource != nullptr ? 1 : 0);
+    if (httpDataSource == nullptr) {
       return false;
     }
+    if (!httpDataSource->open(uri)) {
+      lastHttpResponseCode_ = httpDataSource->getResponseCode();
+      MINILOG_ERROR("default data source: the http data source could not open {} (HTTP {})", uri,
+        lastHttpResponseCode_);
+      return false;
+    }
+    lastHttpResponseCode_ = 0;
     delegate = std::move(httpDataSource);
   }
 #if defined(__ANDROID__)
