@@ -11,3 +11,20 @@ AV1:                     libdav1d on Windows and Linux; the Android build uses t
                          AV1 decoder because FFmpeg 9's native AV1 decoder is hardware-only
 Packages:                the trees in this directory are the assets of the `v9.1` release
 Build scripts and flags: https://github.com/CoralFrameworks/FfmpegBuilder
+
+## Linux x86_64 rebuild (2026-12)
+
+The published `v9.1.1` Linux package linked `atan2f@GLIBC_2.43` and therefore could not be loaded on
+Debian 13 (glibc 2.41) or Ubuntu 24.04 (glibc 2.39). The Linux tree in this package was rebuilt from
+the same FFmpeg 9.1 source with the FfmpegBuilder scripts of this workspace:
+
+- Toolchain: Debian 13 gcc 14.2, nasm 2.16.03, libva 2.22, libdav1d 1.5.1, ffnvcodec headers;
+- The libraries now reference at most `GLIBC_2.35` symbols, so they load on Ubuntu 22.04+ and
+  Debian 12+;
+- Hardware decoding is enabled: `--enable-vaapi` and `--enable-ffnvcodec --enable-cuda-llvm
+  --enable-nvdec` (the player's FFmpeg decoder probes the device at run time and falls back to
+  software when none is usable);
+- `libavcodec` links `libva` (VAAPI); NVDEC loads `libcuda` at run time, so no CUDA install is
+  required at build time of the player.
+- A GLIBC 2.43 build must not replace this tree: pin the release runner to an older distribution
+  (`.github/workflows/build.yml` uses ubuntu-24.04) instead.
