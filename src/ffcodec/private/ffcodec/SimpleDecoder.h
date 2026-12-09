@@ -359,16 +359,21 @@ private:
       outputBuffer->release();
       outputBuffer = nullptr;
     }
-    // Make the input buffer available again.
-    releaseInputBufferInternal(inputBuffer);
-
-    // handle end of stream signal
-    if (requestEof && availableInputBufferCount != 0) {
-      requestEof = false;
-      auto buffer = availableInputBuffers[--availableInputBufferCount];
-      buffer->clear();
-      buffer->setFlags(AVBufferFlags::kEndOfStream);
-      queuedInputBuffers.push_back(buffer);
+    // Make the input buffer available again and service a pending end-of-stream request under the
+    // lock: flush(), signalEndOfInputStream() and the renderer's releases mutate the same pools from
+    // another thread. Releasing the buffer without the lock moved a shared_ptr while flush() was
+    // iterating the pool, which corrupted the control block and crashed inside
+    // _Sp_counted_base::_M_release during a seek storm.
+    {
+      std::unique_lock<std::mutex> lock(pending_lock_);
+      releaseInputBufferInternal(inputBuffer);
+      if (requestEof && availableInputBufferCount != 0) {
+        requestEof = false;
+        auto buffer = availableInputBuffers[--availableInputBufferCount];
+        buffer->clear();
+        buffer->setFlags(AVBufferFlags::kEndOfStream);
+        queuedInputBuffers.push_back(buffer);
+      }
     }
 
     return true;
