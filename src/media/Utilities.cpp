@@ -316,6 +316,13 @@ const std::vector<MediaFileType>& MediaUtils::audioAvailableFileTypes() {
 const std::map<std::string, AudioFormatType>& MediaUtils::availableAudioFormatTypes() {
   static const std::map<std::string, AudioFormatType> sAudioFormatTypes = {
     { MimeTypes::AUDIO_AC3, AudioFormatType::kAudioFormatTypeAC3 },
+    { MimeTypes::AUDIO_E_AC3, AudioFormatType::kAudioFormatTypeAC3 },
+    { MimeTypes::AUDIO_E_AC3_JOC, AudioFormatType::kAudioFormatTypeAC3 },
+    { MimeTypes::AUDIO_TRUEHD, AudioFormatType::kAudioFormatTypeTrueHD },
+    { MimeTypes::AUDIO_DTS, AudioFormatType::kAudioFormatTypeDTS },
+    { MimeTypes::AUDIO_DTS_HD, AudioFormatType::kAudioFormatTypeDTS },
+    { MimeTypes::AUDIO_DTS_EXPRESS, AudioFormatType::kAudioFormatTypeDTS },
+    { MimeTypes::AUDIO_ALAC, AudioFormatType::kAudioFormatTypeAlac },
     { MimeTypes::AUDIO_G711_ALAW, AudioFormatType::kAudioFormatTypeALaw },
     { MimeTypes::AUDIO_G711_MLAW, AudioFormatType::kAudioFormatTypeMLaw },
     { MimeTypes::AUDIO_AMR_NB, AudioFormatType::kAudioFormatTypeAMR },
