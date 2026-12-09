@@ -295,7 +295,7 @@ void AVMpegPsExtractor::publishVideoFormat(Track& track) {
   track.formatPublished = true;
 }
 
-void AVMpegPsExtractor::emitVideoSamples(Track& track) {
+void AVMpegPsExtractor::emitVideoSamples(Track& track, const bool flush) {
   if (track.pending.empty() || track.output == nullptr) {
     return;
   }
@@ -325,33 +325,58 @@ void AVMpegPsExtractor::emitVideoSamples(Track& track) {
   if (!track.formatPublished) {
     return;
   }
-  // An I picture makes the PES body a key frame; the decoder can start there.
-  bool keyFrame = false;
-  for (size_t i = 0; i + 5 < track.pending.size(); ++i) {
-    if (track.pending[i] != 0 || track.pending[i + 1] != 0 || track.pending[i + 2] != 1 ||
-        track.pending[i + 3] != kPictureStartCode) {
-      continue;
-    }
-    if (((track.pending[i + 5] >> 3) & 0x07) == 1) {
-      keyFrame = true;
-      break;
-    }
-  }
-  int64_t timeUs = track.pesTimeUs;
-  if (timeUs == Definitions::kTimeUnset) {
-    timeUs = track.nextTimeUs;
-  }
-  if (timeUs == Definitions::kTimeUnset) {
-    timeUs = 0;
-  }
-  emitSample(track, track.pending.data(), track.pending.size(), timeUs, keyFrame);
+  // A program stream carries the video as a stream of 2 KB PES payloads. A decoder (especially a
+  // hardware one: NVDEC rejects an MPEG-2 picture split across packets) needs whole pictures, so
+  // assemble one picture per sample like the FFmpeg demuxer does. The bytes before the first
+  // picture of the stream (sequence and GOP headers) stay with that first picture.
   const int64_t frameDurationUs = track.frameRateNumerator > 0 && track.frameRateDenominator > 0
                                     ? 1000000LL * track.frameRateDenominator / track.frameRateNumerator
                                     : 40000;
-  track.nextTimeUs = timeUs + frameDurationUs;
-  track.pesTimeUs = Definitions::kTimeUnset;
-  track.pending.clear();
+  while (!track.pending.empty()) {
+    size_t pictureStart = std::string::npos;
+    for (size_t i = 0; i + 5 < track.pending.size(); ++i) {
+      if (track.pending[i] == 0 && track.pending[i + 1] == 0 && track.pending[i + 2] == 1 &&
+          track.pending[i + 3] == kPictureStartCode) {
+        pictureStart = i;
+        break;
+      }
+    }
+    if (pictureStart == std::string::npos) {
+      if (!flush) return;
+      // The tail holds no picture: emit it so the decoder can finish the last slices.
+      emitSample(track, track.pending.data(), track.pending.size(),
+        track.pesTimeUs != Definitions::kTimeUnset ? track.pesTimeUs : track.nextTimeUs, false);
+      track.pending.clear();
+      return;
+    }
+    size_t nextPicture = std::string::npos;
+    for (size_t i = pictureStart + 4; i + 5 < track.pending.size(); ++i) {
+      if (track.pending[i] == 0 && track.pending[i + 1] == 0 && track.pending[i + 2] == 1 &&
+          track.pending[i + 3] == kPictureStartCode) {
+        nextPicture = i;
+        break;
+      }
+    }
+    if (nextPicture == std::string::npos && !flush) {
+      return;  // wait for the rest of the picture
+    }
+    const size_t frameEnd = nextPicture == std::string::npos ? track.pending.size() : nextPicture;
+    const bool keyFrame = ((track.pending[pictureStart + 5] >> 3) & 0x07) == 1;
+    int64_t timeUs = track.pesTimeUs;
+    if (timeUs == Definitions::kTimeUnset) {
+      timeUs = track.nextTimeUs;
+    }
+    if (timeUs == Definitions::kTimeUnset) {
+      timeUs = 0;
+    }
+    emitSample(track, track.pending.data(), frameEnd, timeUs, keyFrame);
+    track.nextTimeUs = timeUs + frameDurationUs;
+    track.pesTimeUs = Definitions::kTimeUnset;
+    track.pending.erase(track.pending.begin(),
+      track.pending.begin() + static_cast<std::ptrdiff_t>(frameEnd));
+  }
 }
+
 void AVMpegPsExtractor::emitAudioSamples(Track& track) {
   size_t offset = 0;
   int frameIndex = 0;
@@ -422,12 +447,6 @@ AVMpegPsExtractor::ParseResult AVMpegPsExtractor::handlePes(const int streamId,
   }
   ++pesHandled_;
   Track& track = trackFor(streamId, video ? MediaType::kMediaTypeVideo : MediaType::kMediaTypeAudio);
-  // A PES packet is complete as soon as its payload was read (or, for a video PES whose length is
-  // unspecified, as soon as the next structure starts), so it is emitted right away: ExoPlayer's
-  // PsExtractor does the same, it finishes the packet when the declared payload was consumed.
-  if (video && !track.pending.empty()) {
-    emitVideoSamples(track);
-  }
   if (timeUs != Definitions::kTimeUnset) {
     track.pesTimeUs = timeUs;
     track.nextTimeUs = timeUs;
@@ -563,6 +582,12 @@ AVMpegPsExtractor::ParseResult AVMpegPsExtractor::parse(AVExtractorInput& input)
       pts = readPts(buffer_.data() + cursor);
       const bool hasDts = (buffer_[cursor] & 0xF0) == 0x30;
       payloadStart = cursor + (hasDts ? 10 : 5);
+    } else if (buffer_[cursor] == 0x0F) {
+      // A PES without a PTS (the FFmpeg program-stream muxer writes one for every video packet
+      // after the first) carries a 0x0F byte before its payload. FFmpeg's demuxer consumes it; it
+      // is not part of the video bitstream, and leaving it in corrupted the first slice of every
+      // frame (software concealed it as smear, NVDEC rejected the picture).
+      payloadStart = cursor + 1;
     } else {
       payloadStart = search + 6;
     }
@@ -674,7 +699,9 @@ void AVMpegPsExtractor::probeDuration(AVExtractorInput& input) {
 
 void AVMpegPsExtractor::finish(AVExtractorInput& input) {
   for (auto& entry: tracks_) {
-    emitVideoSamples(entry.second);
+    if (entry.second.mediaType == MediaType::kMediaTypeVideo) {
+      emitVideoSamples(entry.second, true);
+    }
   }
   if (seekMap_ != nullptr) {
     // The SCR of the pack headers gives the duration of the container, but it includes the lead in

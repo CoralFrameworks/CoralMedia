@@ -142,7 +142,7 @@ private:
   void maybeEndTracks();
 
   /** Emits the complete samples of a track, keeping the incomplete tail buffered. */
-  void emitVideoSamples(Track& track);
+  void emitVideoSamples(Track& track, bool flush = false);
 
   void emitAudioSamples(Track& track);
 
