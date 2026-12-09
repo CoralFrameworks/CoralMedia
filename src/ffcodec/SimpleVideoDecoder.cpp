@@ -242,8 +242,17 @@ void SimpleVideoDecoder::initDecoder(const std::shared_ptr<MediaFormat> &format)
 
   const AVCodec* codec = nullptr;
   // FFmpeg 9's native AV1 decoder only drives hardware acceleration; the software path is libdav1d.
+  // The native decoder is the only one with an AV1 hardware configuration (AV1_NVDEC/AV1_VAAPI), so
+  // a hardware request tries it first and libdav1d stays the software decoder.
+  bool av1HardwareCandidate = false;
   if (codec_id == AV_CODEC_ID_AV1) {
-    codec = avcodec_find_decoder_by_name("libdav1d");
+    if (mPreferHardware) {
+      codec = avcodec_find_decoder_by_name("av1");
+      av1HardwareCandidate = codec != nullptr;
+    }
+    if (codec == nullptr) {
+      codec = avcodec_find_decoder_by_name("libdav1d");
+    }
   }
   if (codec == nullptr) {
     codec = avcodec_find_decoder(codec_id);
@@ -400,6 +409,14 @@ void SimpleVideoDecoder::initDecoder(const std::shared_ptr<MediaFormat> &format)
   mHwPixelFormat = AV_PIX_FMT_NONE;
   if (mPreferHardware) {
     setupHardwareDecoder(codec, codecContext);
+  }
+  if (av1HardwareCandidate && mHwPixelFormat == AV_PIX_FMT_NONE) {
+    // No AV1 device could be opened: use libdav1d, because the native decoder of FFmpeg 9 does not
+    // decode AV1 in software at all.
+    if (const AVCodec* softwareDecoder = avcodec_find_decoder_by_name("libdav1d")) {
+      codec = softwareDecoder;
+      MINILOG_DEBUG("AV1: no hardware device, decoding with libdav1d");
+    }
   }
 
   // open video decoder
