@@ -40,3 +40,21 @@ Built from the same FFmpeg 9.1 source with `FfmpegBuilder/scripts/build-macos.sh
   `Contents/Frameworks` and resolves them through `@executable_path/../Frameworks`;
 - Hardware acceleration stays on the platform VideoToolbox path; the FFmpeg package is the software
   fallback for Matroska/WebM, VP8/VP9/AV1, Ogg/Opus/Vorbis and MPEG-PS.
+
+## Linux x86_64 rebuild (2026-12-12)
+
+Rebuilt from the same FFmpeg 9.1 source with `FfmpegBuilder/scripts/build-linux.sh` after a Windows
+checkout had materialised the package's git symlinks as text files:
+
+- Toolchain: Debian 13 gcc 14.2.0, nasm 2.16.03, libva 2.22, libdav1d 1.5.1, ffnvcodec headers;
+- Configure: `--enable-vaapi --enable-ffnvcodec --enable-cuda-llvm --enable-nvdec`, shared LGPL
+  build, the decoder/demuxer/parser list in `configure-flags.txt`;
+- The libraries reference at most `GLIBC_2.35` symbols;
+- `libavcodec.so.63.24.100` sha256 is `ccd779b65ec8a504a75f90bc75fa183774b68a84be0f90c9f735fc845dffd187`;
+  it is byte-identical to the previous checked-in build, so the rebuild is reproducible;
+- NVDEC was verified with the player (`hardware video decoder: cuda`) and the 10-minute soak below.
+
+The package's linker names (`libavcodec.so`, `libavcodec.so.63`, ...) are git symlinks. If a checkout
+reports "is not an ELF library", restore them with `git config core.symlinks true` and
+`git checkout -- frameworks/CoralMedia/third_party/ffmpeg`; `app/CMakeLists.txt` now rejects a
+text-file package at configure time.
