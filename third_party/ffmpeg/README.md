@@ -21,9 +21,22 @@ BUILD_INFO.txt          version and build settings
 when `CORAL_SUPPORTS_FFMPEG` is enabled.
 
 The Android package keeps the headers and the library of each ABI together. The Windows package
-is checked in. The Linux package is built and published by `CoralFrameworks/FfmpegBuilder` CI and is
-consumed from its artifact (or a release asset through `scripts/fetch-ffmpeg-linux.sh`), so
-`linux/` is intentionally not tracked in this repository.
+is checked in. The Linux x86_64 package is also checked in under `linux/x86_64`; FfmpegBuilder's
+`scripts/build-linux.sh` produces the same layout (and the CI publishes it as an artifact), so the
+tree can be rebuilt or replaced without changing the framework.
+
+## Linux symlinks
+
+The Linux package stores its linker names (`libavcodec.so`, `libavcodec.so.63`, ...) as git symlinks.
+A Windows checkout with `core.symlinks=false` turns them into small text files, and a Linux build then
+fails with "is not an ELF library" (or the dynamic loader cannot map FFmpeg). Restore them with:
+
+```bash
+git config core.symlinks true
+git checkout -- frameworks/CoralMedia/third_party/ffmpeg
+```
+
+or rebuild the package with FfmpegBuilder's `scripts/build-linux.sh`.
 
 The shared libraries are replaceable: keeping the same FFmpeg major version is enough to swap
 `libffmpeg.so`, the DLLs or the Linux `libav*.so` files without rebuilding the framework.
