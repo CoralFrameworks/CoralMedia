@@ -29,6 +29,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -42,7 +43,13 @@ class FfmpegVideoEncoder final : public VideoEncoder,
                                  public AVPixelBuffer::Owner<AVPixelBuffer> {
 public:
 
-  FfmpegVideoEncoder();
+  /**
+   * @param preferHardware Select the VAAPI/NVENC/QSV encoder for the format instead of the software
+   *     encoder. The platform factory sets it; the software factory leaves it false. A hardware
+   *     request that cannot find an encoder fails configure() rather than silently encoding on the
+   *     CPU with different quality and performance.
+   */
+  explicit FfmpegVideoEncoder(bool preferHardware = false);
 
   ~FfmpegVideoEncoder() override;
 
@@ -75,7 +82,9 @@ public:
   }
 
   const char* getName() const override {
-    return "FfmpegVideoEncoder";
+    // Report the selected hardware encoder (h264_nvenc, h264_vaapi, ...) so the statistics panel and
+    // the encoder-initialised log name the implementation that is really running.
+    return mEncoderName.empty() ? "FfmpegVideoEncoder" : mEncoderName.c_str();
   }
 
 private:
@@ -130,6 +139,17 @@ private:
 
   void encodeFrame(AVFrame* frame);
 
+  /** Creates the VAAPI device and frames context; the input software frame is NV12. */
+  bool initVaapiFrames();
+
+  bool isVaapi() const {
+    return mVaapiEncoding;
+  }
+
+  void releaseHardware();
+
+  void releaseSoftwareFrame();
+
   static void releaseCodecContext(AVCodecContext* codecContext);
 
   // The deleter for AVCodecContext
@@ -154,6 +174,15 @@ private:
 
   std::unique_ptr<AVFrame, AVFrameDeleter> cacheFrame;
   std::unique_ptr<AVPacket, AVPacketDeleter> cachePacket;
+  std::unique_ptr<AVFrame, AVFrameDeleter> mHwFrame;
+
+  bool mPreferHardware = false;
+  bool mVaapiEncoding = false;
+  bool mQsvEncoding = false;
+  std::string mEncoderName;
+  AVBufferRef* mHwDeviceContext = nullptr;
+  AVBufferRef* mHwFramesContext = nullptr;
+  AVPixelFormat mSoftwarePixelFormat = AV_PIX_FMT_NONE;
 
   std::deque<std::shared_ptr<AVPixelBuffer>> queuedInputBuffers;
   std::deque<std::shared_ptr<AVPacketBuffer>> queuedOutputBuffers;

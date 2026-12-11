@@ -43,6 +43,9 @@ public:
 
 private:
   std::unique_ptr<VideoCodecFactory> builtinFactory;
+  // Linux: FFmpeg's VAAPI/NVDEC/NVENC/QSV factory. Null on the platforms whose own codec API is the
+  // platform path (Media Foundation, VideoToolbox, MediaCodec).
+  std::unique_ptr<VideoCodecFactory> platformFactory;
   std::unique_ptr<VideoCodecFactory> softwareFactory;
 };
 

@@ -21,11 +21,22 @@ the same FFmpeg 9.1 source with the FfmpegBuilder scripts of this workspace:
 - Toolchain: Debian 13 gcc 14.2, nasm 2.16.03, libva 2.22, libdav1d 1.5.1, ffnvcodec headers;
 - The libraries now reference at most `GLIBC_2.35` symbols, so they load on Ubuntu 22.04+ and
   Debian 12+;
-- Hardware decoding is enabled: `--enable-vaapi` and `--enable-ffnvcodec --enable-cuda-llvm
-  --enable-nvdec` (the player's FFmpeg decoder probes the device at run time and falls back to
-  software when none is usable);
+- Hardware decoding **and encoding** are enabled: `--enable-vaapi`, `--enable-ffnvcodec
+  --enable-cuda-llvm --enable-nvdec --enable-nvenc` and `--enable-libvpl`. The VAAPI encoders (`h264_vaapi`, `hevc_vaapi`,
+  `av1_vaapi`, `vp8_vaapi`, `vp9_vaapi`, `mpeg2_vaapi`) and the NVENC encoders (`h264_nvenc`,
+  `hevc_nvenc`, `av1_nvenc`) are in this tree. The QSV encoders (`h264_qsv`, `hevc_qsv`, `av1_qsv`,
+  `vp9_qsv`, `mpeg2_qsv`) are built against `libvpl-dev` 2.14; `libavcodec` links `libvpl.so.2`, so
+  a Linux package depends on `libvpl2` at run time. A machine without an Intel GPU simply fails to
+  open the QSV device and the capability probe reports QSV as unavailable;
+- The LGPL software encoders (`aac`, `ac3`, `alac`, `flac`, `h263`, `mpeg2video`, `mpeg4`, `pcm`,
+  `prores`, `vorbis`) and the muxers (`mp4`, `mov`, `matroska`, `webm`, `mpegts`, `3gp`, `avi`,
+  `ogg`, `flac`, `wav`, raw H.263/H.264) are included. H.264/HEVC software encoding is not: x264 and
+  x265 are GPL and would change the license of the package;
+- ffnvcodec is pinned to `n12.2.72.0` (NVENC API 12.2), which works with the 535+ driver baseline;
+  building against a newer header makes NVENC fail at open time on older drivers with "driver does
+  not support the required nvenc API version";
 - `libavcodec` links `libva` (VAAPI); NVDEC loads `libcuda` at run time, so no CUDA install is
-  required at build time of the player.
+  required at build time of the player. NVENC also loads the driver's encoder library at run time.
 - A GLIBC 2.43 build must not replace this tree: pin the release runner to an older distribution
   (`.github/workflows/build.yml` uses ubuntu-24.04) instead.
 

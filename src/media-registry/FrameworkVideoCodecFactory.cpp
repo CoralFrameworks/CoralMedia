@@ -25,6 +25,9 @@
 #include <deque>
 
 #if defined(CORAL_SUPPORTS_FFMPEG)
+#if defined(__linux__)
+#include <coral/ffcodec/FfmpegPlatformVideoCodecFactory.h>
+#endif
 #include <coral/ffcodec/FfmpegVideoCodecFactory.h>
 #endif
 
@@ -213,6 +216,11 @@ private:
 FrameworkVideoCodecFactory::FrameworkVideoCodecFactory() {
   builtinFactory = CreateBuiltinVideoCodecFactory();
 #if defined(CORAL_SUPPORTS_FFMPEG)
+#if defined(__linux__)
+  // Linux has no OS codec API: FFmpeg's hardware codecs are the platform path. The software factory
+  // stays the fallback for codecs the accelerators do not implement.
+  platformFactory = CreateFfmpegPlatformVideoCodecFactory();
+#endif
   softwareFactory = std::make_unique<FfmpegVideoCodecFactory>();
 #endif
 }
@@ -225,6 +233,7 @@ void FrameworkVideoCodecFactory::setSoftwareFactory(std::unique_ptr<VideoCodecFa
 
 bool FrameworkVideoCodecFactory::isSupportedCodec(VideoCodecType codecType, bool decoder) {
   if (builtinFactory->isSupportedCodec(codecType, decoder) ||
+      (platformFactory && platformFactory->isSupportedCodec(codecType, decoder)) ||
       (softwareFactory && softwareFactory->isSupportedCodec(codecType, decoder))) {
     return true;
   }
@@ -281,11 +290,21 @@ std::unique_ptr<VideoEncoder>
 FrameworkVideoCodecFactory::createVideoEncoder(const VideoCodecType codecType, const CodecManufacturer manufacturer,
   const std::shared_ptr<SurfaceHolder>& surfaceHolder) {
   std::unique_ptr<VideoEncoder> encoder = nullptr;
-  if (builtinFactory->isSupportedCodec(codecType, false)) {
+  // On Linux the hardware request is served by the FFmpeg platform factory (NVENC/VAAPI/QSV), which
+  // is the counterpart of the Media Foundation/VideoToolbox encoder on the other platforms.
+  if (manufacturer == CodecManufacturer::kHardware && platformFactory != nullptr &&
+      platformFactory->isSupportedCodec(codecType, false)) {
+    encoder = platformFactory->createVideoEncoder(codecType, manufacturer, surfaceHolder);
+  }
+  if (!encoder && builtinFactory->isSupportedCodec(codecType, false)) {
     encoder = builtinFactory->createVideoEncoder(codecType, manufacturer, surfaceHolder);
   }
   if (!encoder && softwareFactory && softwareFactory->isSupportedCodec(codecType, false)) {
-    encoder = softwareFactory->createVideoEncoder(codecType, manufacturer, surfaceHolder);
+    // The software factory only creates software encoders, so the fallback is a software request even
+    // when the caller asked for hardware. Passing the original kHardware made the fallback return
+    // null instead of using the software encoder of a codec such as MPEG-4.
+    encoder = softwareFactory->createVideoEncoder(
+        codecType, CodecManufacturer::kSoftware, surfaceHolder);
   }
   return encoder;
 }

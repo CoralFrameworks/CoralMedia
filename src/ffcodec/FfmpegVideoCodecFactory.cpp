@@ -19,6 +19,8 @@
 #include <coral/ffcodec/FfmpegVideoDecoder.h>
 #include <coral/ffcodec/FfmpegVideoEncoder.h>
 
+#include "private/ffcodec/FfmpegCodecSupport.h"
+
 namespace coral {
 
 FfmpegVideoCodecFactory::FfmpegVideoCodecFactory() = default;
@@ -26,14 +28,17 @@ FfmpegVideoCodecFactory::FfmpegVideoCodecFactory() = default;
 FfmpegVideoCodecFactory::~FfmpegVideoCodecFactory() = default;
 
 bool FfmpegVideoCodecFactory::isSupportedCodec(const VideoCodecType codecType, bool decoder) {
+  // This factory is the software path. On Linux a package built with VAAPI/NVENC contains H.264 /
+  // HEVC hardware encoders but no LGPL software H.264/HEVC encoder; reporting those as software
+  // would let the launcher promise an encoder that avcodec_find_encoder() cannot produce. The
+  // hardware codecs are reported by FfmpegPlatformVideoCodecFactory instead.
+  //
   // FFmpeg has no Dolby Vision decoder. Mapping the mime type to HEVC would decode only a base
   // layer, and a profile 5 file has none (the result would be a green/purple picture). Reporting
-  // the codec unsupported keeps the platform VideoToolbox decoder as the only path instead of
-  // creating a fallback decoder that fails in init with "codec id is none".
-  if (codecType == VideoCodecType::kVideoCodecTypeDolbyVision) {
-    return false;
-  }
-  return codecType != VideoCodecType::kVideoCodecTypeInvalid;
+  // the codec unsupported keeps the platform decoder as the only path instead of creating a
+  // fallback decoder that fails in init with "codec id is none".
+  return decoder ? ffmpeg_detail::isSoftwareDecoderAvailable(codecType)
+                 : ffmpeg_detail::isSoftwareEncoderAvailable(codecType);
 }
 
 std::unique_ptr<VideoDecoder>

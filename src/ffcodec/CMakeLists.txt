@@ -17,12 +17,14 @@ set(PUBLIC_HDRS
     ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegExtractor.h
     ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegMetadataRetriever.h
     ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegMuxer.h
+    ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegPlatformVideoCodecFactory.h
     ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegVideoCodecFactory.h
     ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegVideoDecoder.h
     ${PUBLIC_HDR_DIR}/coral/ffcodec/FfmpegVideoEncoder.h
 )
 
 set(SRCS
+    ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegCodecSupport.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegAudioCodecFactory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegAudioDecoder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegAudioEncoder.cpp
@@ -30,6 +32,7 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegMetadataRetriever.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegMuxer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegPlatformVideoCodecFactory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegVideoCodecFactory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FfmpegVideoDecoder.cpp
@@ -39,6 +42,7 @@ set(SRCS
 )
 
 set(PRIVATE_HDRS
+    ${PRIVATE_HDR_DIR}/private/ffcodec/FfmpegCodecSupport.h
     ${PRIVATE_HDR_DIR}/private/ffcodec/FfmpegUtils.h
     ${PRIVATE_HDR_DIR}/private/ffcodec/SimpleAudioDecoder.h
     ${PRIVATE_HDR_DIR}/private/ffcodec/SimpleDecoder.h

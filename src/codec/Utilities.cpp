@@ -69,6 +69,17 @@ CodecManufacturer CodecUtils::getVideoCodecManufacturer(const std::string& mimeT
     mimeType.find(MimeTypes::VIDEO_H265) != std::string::npos) {
     return CodecManufacturer::kHardware;
   }
+#if defined(__linux__)
+  // Linux has no separate OS encoder API: the FFmpeg platform factory provides VAAPI/QSV/NVENC for
+  // these codecs too. Requesting hardware is safe because the framework factory checks availability
+  // and falls back to the software encoder when the machine cannot encode the codec.
+  if (mimeType.find(MimeTypes::VIDEO_AV1) != std::string::npos ||
+      mimeType.find(MimeTypes::VIDEO_VP9) != std::string::npos ||
+      mimeType.find(MimeTypes::VIDEO_VP8) != std::string::npos ||
+      mimeType.find(MimeTypes::VIDEO_MPEG2) != std::string::npos) {
+    return CodecManufacturer::kHardware;
+  }
+#endif
   return CodecManufacturer::kSoftware;
 }
 } // namespace coral

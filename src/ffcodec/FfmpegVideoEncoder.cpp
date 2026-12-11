@@ -16,27 +16,88 @@
 
 #include <coral/ffcodec/FfmpegVideoEncoder.h>
 
+#include <coral/media/Format.h>
 #include <coral/media/PixelBuffer.h>
 #include <coral/media/Utilities.h>
 
+#include "private/ffcodec/FfmpegCodecSupport.h"
+
 #include <minilog/log.h>
+
+#include <libavutil/hwcontext.h>
 
 #include <libyuv.h>
 
+#include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace coral {
+namespace {
 
-FfmpegVideoEncoder::FfmpegVideoEncoder()
+/**
+ * Converts one input buffer into the software frame the encoder consumes. Hardware encoders take
+ * different software formats (NVENC: YUV420P, VAAPI/QSV: NV12), so the conversion follows the target
+ * format instead of assuming I420 like the original implementation did.
+ */
+bool convertToSoftwareFrame(const std::shared_ptr<AVPixelBuffer>& input, AVFrame* target,
+    const AVPixelFormat format) {
+  if (input == nullptr || target == nullptr) return false;
+  const int width = target->width;
+  const int height = target->height;
+  if (input->getFormat() == PixelFormat::kFormatI420) {
+    auto* source = static_cast<I420PixelBuffer*>(input.get());
+    if (format == AV_PIX_FMT_YUV420P) {
+      return libyuv::I420Copy(source->dataY(), source->strideY(), source->dataU(),
+                 source->strideU(), source->dataV(), source->strideV(), target->data[0],
+                 target->linesize[0], target->data[1], target->linesize[1], target->data[2],
+                 target->linesize[2], width, height) == 0;
+    }
+    if (format == AV_PIX_FMT_NV12) {
+      return libyuv::I420ToNV12(source->dataY(), source->strideY(), source->dataU(),
+                 source->strideU(), source->dataV(), source->strideV(), target->data[0],
+                 target->linesize[0], target->data[1], target->linesize[1], width, height) == 0;
+    }
+    return false;
+  }
+  if (input->getFormat() == PixelFormat::kFormatNV12) {
+    auto* source = static_cast<NV12PixelBuffer*>(input.get());
+    if (format == AV_PIX_FMT_NV12) {
+      return libyuv::NV12Copy(source->dataY(), source->strideY(), source->dataUV(),
+                 source->strideUV(), target->data[0], target->linesize[0], target->data[1],
+                 target->linesize[1], width, height) == 0;
+    }
+    if (format == AV_PIX_FMT_YUV420P) {
+      return libyuv::NV12ToI420(source->dataY(), source->strideY(), source->dataUV(),
+                 source->strideUV(), target->data[0], target->linesize[0], target->data[1],
+                 target->linesize[1], target->data[2], target->linesize[2], width, height) == 0;
+    }
+  }
+  return false;
+}
+
+} // namespace anonymous
+
+FfmpegVideoEncoder::FfmpegVideoEncoder(const bool preferHardware)
     : running(false),
       requestEof(false),
       flushed(false),
-      pCodecContext(nullptr) {
+      pCodecContext(nullptr),
+      mPreferHardware(preferHardware) {
   cacheFrame = std::unique_ptr<AVFrame, AVFrameDeleter>(av_frame_alloc());
   cachePacket = std::unique_ptr<AVPacket, AVPacketDeleter>(av_packet_alloc());
+  // The output pool was declared but never populated, so prepareFormat() indexed an empty vector and
+  // crashed on the first software/hardware encode. Create the recyclable video packets up front.
+  availableOutputBuffers.resize(availableOutputBufferCount);
+  for (int index = 0; index < availableOutputBufferCount; ++index) {
+    availableOutputBuffers[index] =
+        std::make_shared<AVPacketBuffer>(this, MediaType::kMediaTypeVideo);
+  }
 }
 
 FfmpegVideoEncoder::~FfmpegVideoEncoder() {
+  releaseHardware();
+  releaseSoftwareFrame();
   cacheFrame.reset();
   cachePacket.reset();
   mediaFormat.reset();
@@ -96,6 +157,8 @@ void FfmpegVideoEncoder::flush() {
 
 void FfmpegVideoEncoder::release() {
   stop();
+  releaseHardware();
+  releaseSoftwareFrame();
   pCodecContext.reset();
   clearBufferQueuesLocked();
 }
@@ -211,34 +274,42 @@ bool FfmpegVideoEncoder::encode() {
     return true;
   }
 
-  // prepare cache fame
+  // prepare cache frame
   cacheFrame->pts = av_rescale_q(inputBuffer->timeUs(), AVRational{1, AV_TIME_BASE}, pCodecContext->time_base);
-  // encode video frame
-  if (inputBuffer->getFormat() == PixelFormat::kFormatI420) {
-    auto i420Buffer = (I420PixelBuffer *)(inputBuffer.get());
-    auto ret = libyuv::I420Copy(
-        i420Buffer->dataY(), i420Buffer->strideY(), i420Buffer->dataU(),
-        i420Buffer->strideU(), i420Buffer->dataV(), i420Buffer->strideV(),
-        cacheFrame->data[0], cacheFrame->linesize[0], cacheFrame->data[1],
-        cacheFrame->linesize[1], cacheFrame->data[2], cacheFrame->linesize[2],
-        cacheFrame->width, cacheFrame->height);
-    if (ret == 0) {
-      encodeFrame(cacheFrame.get());
-    }
-  } else if (inputBuffer->getFormat() == PixelFormat::kFormatNV12) {
-    auto nv12Buffer = (NV12PixelBuffer *)(inputBuffer.get());
-    auto ret = libyuv::NV12ToI420(
-        nv12Buffer->dataY(), nv12Buffer->strideY(), nv12Buffer->dataUV(),
-        nv12Buffer->strideUV(), cacheFrame->data[0], cacheFrame->linesize[0],
-        cacheFrame->data[1], cacheFrame->linesize[1], cacheFrame->data[2],
-        cacheFrame->linesize[2], cacheFrame->width, cacheFrame->height);
-    if (ret == 0) {
-      encodeFrame(cacheFrame.get());
-    }
-  } else {
+  if (!convertToSoftwareFrame(inputBuffer, cacheFrame.get(), mSoftwarePixelFormat)) {
     inputBuffer->release();
-    MINILOG_ERROR("Unsupported frame type to encode");
+    MINILOG_ERROR("Unsupported frame conversion for encoding: {} -> {}",
+        static_cast<int>(inputBuffer->getFormat()),
+        av_get_pix_fmt_name(mSoftwarePixelFormat) != nullptr
+            ? av_get_pix_fmt_name(mSoftwarePixelFormat)
+            : "none");
     return false;
+  }
+
+  if (isVaapi()) {
+    if (mHwFramesContext == nullptr || mHwFrame == nullptr) {
+      inputBuffer->release();
+      MINILOG_ERROR("The VAAPI encoder has no hardware frames context");
+      return false;
+    }
+    av_frame_unref(mHwFrame.get());
+    int ret = av_hwframe_get_buffer(mHwFramesContext, mHwFrame.get(), 0);
+    if (ret < 0) {
+      inputBuffer->release();
+      MINILOG_ERROR("Failed to allocate a VAAPI frame: {}", ffErrorString(ret));
+      return false;
+    }
+    mHwFrame->pts = cacheFrame->pts;
+    ret = av_hwframe_transfer_data(mHwFrame.get(), cacheFrame.get(), 0);
+    if (ret < 0) {
+      inputBuffer->release();
+      MINILOG_ERROR("Failed to upload the frame to VAAPI: {}", ffErrorString(ret));
+      return false;
+    }
+    encodeFrame(mHwFrame.get());
+  } else {
+    // NVENC and QSV accept system-memory frames and upload internally.
+    encodeFrame(cacheFrame.get());
   }
   inputBuffer->release();
   return true;
@@ -258,16 +329,41 @@ bool FfmpegVideoEncoder::initEncoder() {
     return false;
   }
 
-  auto pixelFormat = FfmpegUtils::convertToAVPixelFormat(mediaFormat->getPixelFormat());
-  if (pixelFormat == AV_PIX_FMT_NONE) {
-    MINILOG_ERROR("Failed to find pixel format: {}", av_get_pix_fmt_name(pixelFormat));
+  auto inputPixelFormat = FfmpegUtils::convertToAVPixelFormat(mediaFormat->getPixelFormat());
+  if (inputPixelFormat == AV_PIX_FMT_NONE) {
+    MINILOG_ERROR("Failed to find pixel format: {}", av_get_pix_fmt_name(inputPixelFormat));
     return false;
   }
 
-  auto codec = avcodec_find_encoder(codec_id);
-  if (!codec) {
-    MINILOG_ERROR("Failed to find encoder: {}", avcodec_get_name(codec_id));
-    return false;
+  // A reconfigure owns a new device and frames context; release the previous encoder's ones first.
+  releaseHardware();
+  releaseSoftwareFrame();
+
+  const AVCodec* codec = nullptr;
+  mEncoderName.clear();
+  mVaapiEncoding = false;
+  mQsvEncoding = false;
+  if (mPreferHardware) {
+    auto codecType = mediaFormat->getVideoCodecType();
+    if (codecType == VideoCodecType::kVideoCodecTypeInvalid) {
+      codecType = FfmpegUtils::convertToVideoCodecType(codec_id);
+    }
+    mEncoderName = ffmpeg_detail::selectHardwareEncoder(codecType);
+    if (mEncoderName.empty()) {
+      MINILOG_ERROR("No hardware encoder is available for {}", avcodec_get_name(codec_id));
+      return false;
+    }
+    codec = avcodec_find_encoder_by_name(mEncoderName.c_str());
+    if (codec == nullptr) {
+      MINILOG_ERROR("Failed to find the hardware encoder {}", mEncoderName);
+      return false;
+    }
+  } else {
+    codec = avcodec_find_encoder(codec_id);
+    if (codec == nullptr) {
+      MINILOG_ERROR("Failed to find encoder: {}", avcodec_get_name(codec_id));
+      return false;
+    }
   }
 
   // create codec context
@@ -279,7 +375,6 @@ bool FfmpegVideoEncoder::initEncoder() {
 
   pCodecContext->width = mediaFormat->getWidth();
   pCodecContext->height = mediaFormat->getHeight();
-  pCodecContext->pix_fmt = pixelFormat;
   auto frameRate = DEFAULT_FRAME_RATE;
   if (mediaFormat->getFrameRate() > 0) {
     frameRate = mediaFormat->getFrameRate();
@@ -290,20 +385,137 @@ bool FfmpegVideoEncoder::initEncoder() {
   pCodecContext->max_b_frames = 0;
   pCodecContext->err_recognition = AV_EF_IGNORE_ERR;
 
+  if (mPreferHardware) {
+    const auto hasSuffix = [this](const char* suffix) {
+      const size_t length = std::strlen(suffix);
+      return mEncoderName.size() > length &&
+             mEncoderName.compare(mEncoderName.size() - length, length, suffix) == 0;
+    };
+    if (hasSuffix("_vaapi")) {
+      // VAAPI encodes AV_PIX_FMT_VAAPI frames, uploaded from a system-memory NV12 frame.
+      mVaapiEncoding = true;
+      mSoftwarePixelFormat = AV_PIX_FMT_NV12;
+      pCodecContext->pix_fmt = AV_PIX_FMT_VAAPI;
+      pCodecContext->sw_pix_fmt = AV_PIX_FMT_NV12;
+      if (!initVaapiFrames()) {
+        releaseHardware();
+        pCodecContext.reset();
+        return false;
+      }
+      mHwFrame = std::unique_ptr<AVFrame, AVFrameDeleter>(av_frame_alloc());
+      if (mHwFrame == nullptr) {
+        MINILOG_ERROR("Failed to allocate the VAAPI encode frame");
+        releaseHardware();
+        pCodecContext.reset();
+        return false;
+      }
+    } else if (hasSuffix("_qsv")) {
+      // The QSV encoders accept system-memory NV12 frames and upload them to the GPU internally.
+      mQsvEncoding = true;
+      mSoftwarePixelFormat = AV_PIX_FMT_NV12;
+      pCodecContext->pix_fmt = AV_PIX_FMT_NV12;
+    } else {
+      // NVENC takes system-memory frames (the pipeline provides I420) and uploads them itself.
+      mSoftwarePixelFormat = AV_PIX_FMT_YUV420P;
+      pCodecContext->pix_fmt = AV_PIX_FMT_YUV420P;
+    }
+  } else {
+    pCodecContext->pix_fmt = inputPixelFormat;
+    mSoftwarePixelFormat = inputPixelFormat;
+  }
+
   // open video encoder
   if ((ret = avcodec_open2(pCodecContext.get(), codec, nullptr)) < 0) {
-    MINILOG_ERROR("Failed to open video encoder, result: {}", ffErrorString(ret));
+    const std::string encoderName =
+        mEncoderName.empty() ? avcodec_get_name(codec_id) : mEncoderName;
+    MINILOG_ERROR("Failed to open video encoder {}: {}", encoderName, ffErrorString(ret));
+    releaseHardware();
     pCodecContext.reset();
     return false;
   }
 
   cacheFrame->width = pCodecContext->width;
   cacheFrame->height = pCodecContext->height;
-  cacheFrame->format = pCodecContext->pix_fmt;
-  av_image_alloc(cacheFrame->data, cacheFrame->linesize, cacheFrame->width,
-      cacheFrame->height, pCodecContext->pix_fmt, 1);
+  cacheFrame->format = mSoftwarePixelFormat;
+  ret = av_image_alloc(cacheFrame->data, cacheFrame->linesize, cacheFrame->width,
+      cacheFrame->height, mSoftwarePixelFormat, 1);
+  if (ret < 0) {
+    MINILOG_ERROR("Failed to allocate the software encode frame: {}", ffErrorString(ret));
+    releaseHardware();
+    pCodecContext.reset();
+    cacheFrame->format = AV_PIX_FMT_NONE;
+    return false;
+  }
 
   return true;
+}
+
+bool FfmpegVideoEncoder::initVaapiFrames() {
+  const char* configured = std::getenv("CORAL_HW_DEVICE");
+  const char* deviceName = (configured != nullptr && *configured != '\0') ? configured : nullptr;
+
+  AVBufferRef* device = nullptr;
+  int ret = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, deviceName, nullptr, 0);
+  if (ret < 0) {
+    MINILOG_ERROR("Failed to open the VAAPI encoder device: {}", ffErrorString(ret));
+    return false;
+  }
+  mHwDeviceContext = device;
+
+  AVBufferRef* frames = av_hwframe_ctx_alloc(device);
+  if (frames == nullptr) {
+    MINILOG_ERROR("Failed to allocate the VAAPI frames context");
+    return false;
+  }
+  auto* framesContext = reinterpret_cast<AVHWFramesContext*>(frames->data);
+  framesContext->format = AV_PIX_FMT_VAAPI;
+  framesContext->sw_format = AV_PIX_FMT_NV12;
+  framesContext->width = pCodecContext->width;
+  framesContext->height = pCodecContext->height;
+  framesContext->initial_pool_size = 20;
+  ret = av_hwframe_ctx_init(frames);
+  if (ret < 0) {
+    MINILOG_ERROR("Failed to initialise the VAAPI frames context: {}", ffErrorString(ret));
+    av_buffer_unref(&frames);
+    return false;
+  }
+  mHwFramesContext = frames;
+  pCodecContext->hw_frames_ctx = av_buffer_ref(frames);
+  if (pCodecContext->hw_frames_ctx == nullptr) {
+    MINILOG_ERROR("Failed to reference the VAAPI frames context");
+    return false;
+  }
+  return true;
+}
+
+void FfmpegVideoEncoder::releaseHardware() {
+  // The hardware frame references the frames context, so it goes first.
+  mHwFrame.reset();
+  if (pCodecContext != nullptr && pCodecContext->hw_frames_ctx != nullptr) {
+    av_buffer_unref(&pCodecContext->hw_frames_ctx);
+  }
+  if (mHwFramesContext != nullptr) {
+    av_buffer_unref(&mHwFramesContext);
+  }
+  if (mHwDeviceContext != nullptr) {
+    av_buffer_unref(&mHwDeviceContext);
+  }
+  mVaapiEncoding = false;
+  mQsvEncoding = false;
+  mEncoderName.clear();
+}
+
+void FfmpegVideoEncoder::releaseSoftwareFrame() {
+  if (cacheFrame != nullptr) {
+    // av_image_alloc() owns one allocation at data[0]; av_frame_unref() does not free it because the
+    // frame has no buf[] reference to it.
+    if (cacheFrame->data[0] != nullptr) {
+      av_freep(&cacheFrame->data[0]);
+    }
+    av_frame_unref(cacheFrame.get());
+    cacheFrame->format = AV_PIX_FMT_NONE;
+  }
+  mSoftwarePixelFormat = AV_PIX_FMT_NONE;
 }
 
 void FfmpegVideoEncoder::prepareFormat() {
