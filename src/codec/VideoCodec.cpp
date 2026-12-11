@@ -88,10 +88,11 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
     }
 #endif
 #if defined(WINDOWS) || defined(WIN32)
-    // windows platform decoding supported
+    // windows platform decoding supported. Asynchronous hardware decoders count as well, so the
+    // probe sees the GPU codecs (NVDEC/AMF/Quick Sync) and not only the synchronous MFTs.
     GUID subType{};
     if (WmfMediaUtils::videoCodecTypeToSubtype(codecType, subType) &&
-        WmfMediaUtils::isTransformAvailable(true, subType, true)) {
+        WmfMediaUtils::isTransformAvailable(true, subType, true, true)) {
       return true;
     }
 #endif
@@ -109,10 +110,12 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
     }
 #endif
 #if defined(WINDOWS) || defined(WIN32)
-    // windows platform encoding supported
+    // windows platform encoding supported. The GPU encoders (NVENC/AMF/Quick Sync) are asynchronous
+    // hardware MFTs, so the probe has to include them: on a machine whose only AV1 encoder is the
+    // GPU, a synchronous-only check reports AV1 as unsupported.
     GUID subType{};
     if (WmfMediaUtils::videoCodecTypeToSubtype(codecType, subType) &&
-        WmfMediaUtils::isTransformAvailable(true, subType, false)) {
+        WmfMediaUtils::isTransformAvailable(true, subType, false, true)) {
       return true;
     }
 #endif

@@ -72,6 +72,21 @@ constexpr GUID kVideoSubtypeHevc = {
 constexpr GUID kVideoSubtypeMpeg4 = {
   0x5634504d, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
 };
+// FOURCC based video subtypes. Media Foundation exposes the same GUIDs as MFVideoFormat_AV1,
+// MFVideoFormat_VP90, MFVideoFormat_VP80 and MFVideoFormat_MPEG2; the constants are repeated here
+// so the code keeps building against SDKs that predate the AV1 declaration.
+constexpr GUID kVideoSubtypeAV1 = {
+  0x31305641, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
+};
+constexpr GUID kVideoSubtypeVp9 = {
+  0x30395056, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
+};
+constexpr GUID kVideoSubtypeVp8 = {
+  0x30385056, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
+};
+constexpr GUID kVideoSubtypeMpeg2 = {
+  0xe06d8026, 0xdb46, 0x11cf, { 0xb4, 0xd1, 0x00, 0x80, 0x5f, 0x6c, 0xbb, 0xea }
+};
 
 constexpr GUID kVideoPixelNV12 = {
   0x3231564e, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
@@ -113,6 +128,21 @@ std::string subTypeName(const GUID& subType) {
   }
   if (subType == kVideoSubtypeHevc) {
     return "hevc";
+  }
+  if (subType == kVideoSubtypeAV1) {
+    return "av1";
+  }
+  if (subType == kVideoSubtypeVp9) {
+    return "vp9";
+  }
+  if (subType == kVideoSubtypeVp8) {
+    return "vp8";
+  }
+  if (subType == kVideoSubtypeMpeg2) {
+    return "mpeg2";
+  }
+  if (subType == kVideoSubtypeMpeg4) {
+    return "mpeg4";
   }
   return "unknown";
 }
@@ -324,6 +354,22 @@ bool WmfMediaUtils::videoCodecTypeToSubtype(const VideoCodecType type, GUID& sub
       subType = kVideoSubtypeMpeg4;
       return true;
     }
+    case VideoCodecType::kVideoCodecTypeAV1: {
+      subType = kVideoSubtypeAV1;
+      return true;
+    }
+    case VideoCodecType::kVideoCodecTypeVP9: {
+      subType = kVideoSubtypeVp9;
+      return true;
+    }
+    case VideoCodecType::kVideoCodecTypeVP8: {
+      subType = kVideoSubtypeVp8;
+      return true;
+    }
+    case VideoCodecType::kVideoCodecTypeMpeg2Video: {
+      subType = kVideoSubtypeMpeg2;
+      return true;
+    }
     default: {
       return false;
     }
@@ -359,6 +405,18 @@ VideoCodecType WmfMediaUtils::subtypeToVideoCodecType(const GUID& subType) {
   if (subType == kVideoSubtypeMpeg4) {
     return VideoCodecType::kVideoCodecTypeMpeg4Video;
   }
+  if (subType == kVideoSubtypeAV1) {
+    return VideoCodecType::kVideoCodecTypeAV1;
+  }
+  if (subType == kVideoSubtypeVp9) {
+    return VideoCodecType::kVideoCodecTypeVP9;
+  }
+  if (subType == kVideoSubtypeVp8) {
+    return VideoCodecType::kVideoCodecTypeVP8;
+  }
+  if (subType == kVideoSubtypeMpeg2) {
+    return VideoCodecType::kVideoCodecTypeMpeg2Video;
+  }
   return VideoCodecType::kVideoCodecTypeInvalid;
 }
 
@@ -386,6 +444,18 @@ std::string WmfMediaUtils::subtypeToMimeType(const GUID& subType) {
   }
   if (subType == kVideoSubtypeMpeg4) {
     return MimeTypes::VIDEO_MP4;
+  }
+  if (subType == kVideoSubtypeAV1) {
+    return MimeTypes::VIDEO_AV1;
+  }
+  if (subType == kVideoSubtypeVp9) {
+    return MimeTypes::VIDEO_VP9;
+  }
+  if (subType == kVideoSubtypeVp8) {
+    return MimeTypes::VIDEO_VP8;
+  }
+  if (subType == kVideoSubtypeMpeg2) {
+    return MimeTypes::VIDEO_MPEG2;
   }
   return {};
 }
@@ -443,8 +513,35 @@ const GUID& WmfMediaUtils::transformCategory(const bool video, const bool decode
   return decoder ? MFT_CATEGORY_AUDIO_DECODER : MFT_CATEGORY_AUDIO_ENCODER;
 }
 
-bool WmfMediaUtils::isTransformAvailable(const bool video, const GUID& subType, const bool decoder) {
-  return createTransform(video, subType, decoder) != nullptr;
+bool WmfMediaUtils::isTransformAvailable(const bool video, const GUID& subType, const bool decoder,
+    const bool includeAsynchronous) {
+  if (!includeAsynchronous) {
+    return createTransform(video, subType, decoder) != nullptr;
+  }
+
+  // Hardware codec MFTs (NVENC, AMF, Quick Sync) are asynchronous and are skipped by the
+  // synchronous creation path above. The capability probe has to see them, otherwise a machine
+  // whose only AV1 encoder is the GPU reports AV1 as unsupported. Enumerating is enough here; the
+  // transforms are not activated, so no encoder session is opened by a probe.
+  const auto category = transformCategory(video, decoder);
+  const MFT_REGISTER_TYPE_INFO typeInfo{
+    video ? MFMediaType_Video : MFMediaType_Audio,
+    subType
+  };
+  constexpr UINT32 flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT |
+                           MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+
+  IMFActivate** activates = nullptr;
+  UINT32 activateCount = 0;
+  const auto result = ::MFTEnumEx(category, flags,
+    decoder ? &typeInfo : nullptr,
+    decoder ? nullptr : &typeInfo,
+    &activates, &activateCount);
+  if (activates != nullptr) {
+    for (UINT32 index = 0; index < activateCount; ++index) activates[index]->Release();
+    ::CoTaskMemFree(activates);
+  }
+  return SUCCEEDED(result) && activateCount > 0;
 }
 
 Microsoft::WRL::ComPtr<IMFTransform>

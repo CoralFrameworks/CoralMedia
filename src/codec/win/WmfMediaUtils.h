@@ -126,13 +126,18 @@ public:
   static const GUID& transformCategory(bool video, bool decoder);
 
   /**
-   * Indicates whether a synchronous transform is available for the codec.
+   * Indicates whether a transform is available for the codec.
    *
-   * @param video    Whether the codec is a video codec.
-   * @param subType  The compressed media sub type of the codec.
-   * @param decoder  Whether the transform is a decoder.
+   * @param video                Whether the codec is a video codec.
+   * @param subType              The compressed media sub type of the codec.
+   * @param decoder              Whether the transform is a decoder.
+   * @param includeAsynchronous  Whether asynchronous (hardware) transforms count as available.
+   *                             The synchronous creation path used by WmfVideoEncoder and
+   *                             WmfVideoDecoder passes false; the capability probe passes true so
+   *                             NVENC/AMF/Quick Sync encoders are reported.
    */
-  static bool isTransformAvailable(bool video, const GUID& subType, bool decoder);
+  static bool isTransformAvailable(bool video, const GUID& subType, bool decoder,
+      bool includeAsynchronous = false);
 
   /**
    * Creates a synchronous transform for the codec.
