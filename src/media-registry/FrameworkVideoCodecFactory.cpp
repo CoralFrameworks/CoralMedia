@@ -17,6 +17,7 @@
 #include "FrameworkVideoCodecFactory.h"
 
 #include <coral/media/Utilities.h>
+#include <coral/media/VideoDecoderPolicy.h>
 
 #include <minilog/log.h>
 
@@ -139,8 +140,10 @@ public:
   }
 
   [[nodiscard]] bool hasDecodeError() const override {
-    return (primary_ != nullptr && primary_->hasDecodeError()) ||
-           (secondary_ != nullptr && secondary_->hasDecodeError());
+    // Only the decoder that is running can be failing. A secondary that was configured but never used
+    // reports no frames of its own, and asking it made the export pipeline treat the decoder as broken
+    // before the platform decoder had produced a single frame.
+    return active_ != nullptr && active_->hasDecodeError();
   }
 
   [[nodiscard]] const char* getName() const override {
@@ -280,7 +283,12 @@ FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
   if (softwareFactory && softwareFactory->isSupportedCodec(codecType, true)) {
     secondary = softwareFactory->createVideoDecoder(codecType, manufacturer, false);
   }
-  if (primary != nullptr && secondary != nullptr) {
+  // An export disables the fallback while it runs: pairing the platform decoder with a second decoder
+  // stops the platform one from producing its first frame in the write pipeline (see
+  // <media/VideoDecoderPolicy.h>). With the fallback off, a decoder is a single decoder -- the platform
+  // one when it can decode the codec, the software one otherwise.
+  const bool fallbackAllowed = videoDecoderFallbackEnabled();
+  if (primary != nullptr && secondary != nullptr && fallbackAllowed) {
     return std::make_unique<FallbackVideoDecoder>(std::move(primary), std::move(secondary));
   }
   return primary != nullptr ? std::move(primary) : std::move(secondary);

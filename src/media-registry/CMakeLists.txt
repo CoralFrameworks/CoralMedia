@@ -9,6 +9,7 @@ set(PRIVATE_HDR_DIR src)
 # repositories are split.
 set(PUBLIC_HDRS
     ${PUBLIC_HDR_DIR}/coral/media/registry/MediaEngine.h
+    ${PUBLIC_HDR_DIR}/coral/media/VideoDecoderPolicy.h
 )
 
 set(PRIVATE_HDRS
@@ -24,6 +25,7 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/FrameworkMuxerFactory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FrameworkVideoCodecFactory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/MediaEngine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/VideoDecoderPolicy.cpp
 )
 
 add_library(${TARGET} OBJECT ${PUBLIC_HDRS} ${PRIVATE_HDRS} ${SRCS})
