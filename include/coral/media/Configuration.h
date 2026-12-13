@@ -77,7 +77,7 @@ struct AudioConfiguration {
     out << "{"
         << "sampleRate=" << sampleRate
         << ", channelCount=" << channelCount
-        << ", format=" << convertToText(sampleFormat)
+        << ", format=" << ::convertToText(sampleFormat)
         << "}";
     return out.str();
   }
@@ -140,7 +140,7 @@ struct VideoConfiguration {
         << ", height=" << height
         << ", rotationDegree=" << rotationDegree
         << ", frameRate=" << frameRate
-        << ", pixelFormat=" << convertToText(pixelFormat)
+        << ", pixelFormat=" << ::convertToText(pixelFormat)
         << "}";
     return out.str();
   }

@@ -37,6 +37,41 @@ void setVideoDecoderFallbackEnabled(bool enabled);
 /** Whether a decoder created now may fall back to the software decoder. Defaults to true. */
 [[nodiscard]] bool videoDecoderFallbackEnabled();
 
+/**
+ * Disables the decoder fallback for as long as an instance is alive.
+ *
+ * This is the ownership the process-wide policy needs: an export holds one guard for as long as it
+ * runs, and the fallback comes back when the last guard is destroyed, instead of on every code path
+ * that ends an export (a completion, a cancellation, a failure, a destroyed session) remembering to
+ * re-enable it. The guards are counted, so two exports that overlap restore the fallback only when
+ * both have finished; a plain `setVideoDecoderFallbackEnabled(false)` from one session used to
+ * re-enable it under the other.
+ *
+ * The destructor never throws, and {@link release} is idempotent, so the guard can be released early
+ * and then destroyed with the object that owns it.
+ */
+class ScopedVideoDecoderFallbackDisable final {
+public:
+  ScopedVideoDecoderFallbackDisable() noexcept;
+  ~ScopedVideoDecoderFallbackDisable();
+
+  ScopedVideoDecoderFallbackDisable(const ScopedVideoDecoderFallbackDisable&) = delete;
+  ScopedVideoDecoderFallbackDisable& operator=(const ScopedVideoDecoderFallbackDisable&) = delete;
+  ScopedVideoDecoderFallbackDisable(ScopedVideoDecoderFallbackDisable&&) = delete;
+  ScopedVideoDecoderFallbackDisable& operator=(ScopedVideoDecoderFallbackDisable&&) = delete;
+
+  /** Re-enables the fallback early. Calling it again has no effect. */
+  void release() noexcept;
+
+  /** Whether this guard still holds the policy disabled. */
+  [[nodiscard]] bool active() const noexcept {
+    return mActive;
+  }
+
+private:
+  bool mActive = true;
+};
+
 } // namespace coral
 
 #endif // CORAL_MEDIA_VIDEO_DECODER_POLICY_H

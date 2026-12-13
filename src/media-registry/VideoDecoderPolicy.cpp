@@ -20,7 +20,10 @@
 
 namespace coral {
 namespace {
+/** The process-wide switch: false when a caller turned the fallback off explicitly. */
 std::atomic<bool> gFallbackEnabled{ true };
+/** How many scoped guards currently hold the fallback off; the policy is off while it is non-zero. */
+std::atomic<int> gScopedDisableCount{ 0 };
 } // namespace anonymous
 
 void setVideoDecoderFallbackEnabled(const bool enabled) {
@@ -28,7 +31,26 @@ void setVideoDecoderFallbackEnabled(const bool enabled) {
 }
 
 bool videoDecoderFallbackEnabled() {
-  return gFallbackEnabled.load(std::memory_order_relaxed);
+  return gFallbackEnabled.load(std::memory_order_relaxed) &&
+         gScopedDisableCount.load(std::memory_order_acquire) == 0;
+}
+
+ScopedVideoDecoderFallbackDisable::ScopedVideoDecoderFallbackDisable() noexcept {
+  gScopedDisableCount.fetch_add(1, std::memory_order_acq_rel);
+}
+
+ScopedVideoDecoderFallbackDisable::~ScopedVideoDecoderFallbackDisable() {
+  release();
+}
+
+void ScopedVideoDecoderFallbackDisable::release() noexcept {
+  if (!mActive) {
+    return;
+  }
+  mActive = false;
+  // A guard that was constructed always added one, so the count cannot go below zero even when a
+  // copy of the flag is read concurrently; the fetch_sub is the release of exactly one hold.
+  gScopedDisableCount.fetch_sub(1, std::memory_order_acq_rel);
 }
 
 } // namespace coral
