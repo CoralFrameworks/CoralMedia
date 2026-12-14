@@ -159,6 +159,8 @@ std::shared_ptr<MediaFormat> MediaFormat::buildUpon() const {
   format->mFrameRate = mFrameRate;
   format->mFrameRateValue = mFrameRateValue;
   format->mNaturalTimeScale = mNaturalTimeScale;
+  format->mRequiresFrameReordering = mRequiresFrameReordering;
+  format->mPreferredVolume = mPreferredVolume;
   format->mRotationDegrees = mRotationDegrees;
   format->mColorInfo = mColorInfo;
   format->mVideoCodecType = mVideoCodecType;

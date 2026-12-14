@@ -336,6 +336,8 @@ private:
     std::string language;
     /** The clockwise rotation of the video, in degrees. */
     int rotation = 0;
+    /** The track-header volume in the range 0 to 1. */
+    float volume = 1.0f;
     /** The largest sample of the track, in bytes. */
     int maxInputSize = 0;
     /** The formats of the sample descriptions of the track. */

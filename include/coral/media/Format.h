@@ -261,6 +261,31 @@ public:
     mNaturalTimeScale = timeScale > 0 ? timeScale : 0;
   }
 
+  /**
+   * Whether the track's samples are presented in an order different from their decode order, e.g. a
+   * video track with B-frames. The extractor sets this when the container declares composition
+   * offsets that differ from the decode timestamps.
+   */
+  [[nodiscard]] bool requiresFrameReordering() const { return mRequiresFrameReordering; }
+
+  void setRequiresFrameReordering(const bool reordering) {
+    mRequiresFrameReordering = reordering;
+  }
+
+  /**
+   * The preferred playback volume the container declared, in the range 0 to 1. A container that does
+   * not state one leaves the default of 1.0.
+   */
+  [[nodiscard]] float getPreferredVolume() const { return mPreferredVolume; }
+
+  void setPreferredVolume(const float volume) {
+    if (!(volume >= 0.0f)) {
+      mPreferredVolume = 0.0f;
+    } else {
+      mPreferredVolume = volume > 1.0f ? 1.0f : volume;
+    }
+  }
+
   [[nodiscard]] int getIFrameInterval() const { return mIFrameInterval; }
 
   void setIFrameInterval(int iFrameInterval) {
@@ -546,6 +571,10 @@ private:
   double mFrameRateValue = 0.0;
   /** The natural timescale of the track's samples, or 0 when the container did not declare one. */
   int mNaturalTimeScale = 0;
+  /** Whether decode order differs from presentation order, e.g. due to B-frames. */
+  bool mRequiresFrameReordering = false;
+  /** The container-declared preferred volume, in the range 0 to 1. */
+  float mPreferredVolume = 1.0f;
 
   /**
    * The clockwise rotation that should be applied to the video for it to be rendered in the correct orientation,

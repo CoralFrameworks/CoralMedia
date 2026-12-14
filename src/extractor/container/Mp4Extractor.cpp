@@ -1064,7 +1064,13 @@ void AVMp4Extractor::parseTkhd(AVDataBuffer& data, const uint64_t offset, const 
   cursor += 4;                    // reserved
   cursor += version == 1 ? 8 : 4; // duration
   cursor += 8;                    // reserved
-  cursor += 8;                    // layer, alternate group, volume, reserved
+  if (cursor + 8 > end) {
+    return;
+  }
+  // The track header stores the volume as an 8.8 fixed-point value; layer and alternate group sit
+  // before it, followed by two reserved bytes.
+  track.volume = static_cast<float>(loadUInt16(data, cursor + 4)) / 256.0f;
+  cursor += 8;
   if (cursor + 36 + 8 > end) {
     return;
   }
@@ -3345,6 +3351,9 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
     if (description.level > 0) {
       format->setLevel(description.level);
     }
+    format->setRequiresFrameReordering(
+      std::any_of(track.compositionOffsets.begin(), track.compositionOffsets.end(),
+        [](const CompositionOffsetEntry& entry) { return entry.sampleOffset != 0; }));
     // The `stts` of the track declares how long its samples are: the most frequent of them is the
     // duration of a frame, which is the rate the composition of an asset schedules its frames with.
     // A fragmented movie that did not declare its sample tables yet, or a track of a variable frame
@@ -3371,6 +3380,7 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
   } else {
     format = MediaFormat::CreateAudioFormat(description.mimeType, description.sampleRate,
                                             description.channelCount);
+    format->setPreferredVolume(track.volume);
     if (description.encoderDelay > 0) {
       format->setEncoderDelay(description.encoderDelay);
     }
