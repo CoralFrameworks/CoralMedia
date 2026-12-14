@@ -27,6 +27,7 @@
 namespace coral {
 
 class BgraPixelBuffer;
+class RgbaPixelBuffer;
 class I420PixelBuffer;
 class NV12PixelBuffer;
 class PixelBuffer;
@@ -184,6 +185,32 @@ public:
     return shared_from_this();
   }
 
+private:
+  int mWidth;
+  int mHeight;
+  std::vector<uint8_t> mData;
+};
+
+/** A packed RGBA8 pixel buffer whose byte order is R, G, B, A. */
+class RgbaPixelBuffer final : public AVPixelBuffer,
+                              public std::enable_shared_from_this<RgbaPixelBuffer> {
+public:
+  RgbaPixelBuffer(const int width, const int height)
+      : mWidth(width), mHeight(height), mData(static_cast<size_t>(width) * height * 4) {
+    mColorInfo.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
+    mColorInfo.colorRange = ColorInfo::RangeType::kRangeLimited;
+    mColorInfo.colorTransfer = ColorInfo::TransferType::kTransferSDR;
+  }
+
+  [[nodiscard]] PixelFormat getFormat() const override {
+    return PixelFormat::kFormatRGBA;
+  }
+  [[nodiscard]] int width() const override { return mWidth; }
+  [[nodiscard]] int height() const override { return mHeight; }
+  [[nodiscard]] uint8_t* data() noexcept { return mData.data(); }
+  [[nodiscard]] const uint8_t* data() const noexcept { return mData.data(); }
+  [[nodiscard]] size_t size() const noexcept { return mData.size(); }
+  void release() override {}
 private:
   int mWidth;
   int mHeight;
@@ -381,4 +408,3 @@ private:
 } // namespace coral
 
 #endif // CORAL_MEDIA_PIXEL_BUFFER_H
-

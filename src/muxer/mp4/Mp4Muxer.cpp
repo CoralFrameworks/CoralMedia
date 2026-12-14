@@ -40,9 +40,11 @@ constexpr int64_t kMaxPendingBytes = 32 * 1024 * 1024;
 constexpr size_t kMaxPendingSamples = 8192;
 constexpr uint32_t kKeyFrameFlag = static_cast<uint32_t>(SampleFlag::kKeyFrame);
 
-std::string makeTempPath(const std::string& suffix) {
+std::string makeTempPath(const MuxerOptions& options, const std::string& suffix) {
   std::error_code error;
-  const auto directory = std::filesystem::current_path(error);
+  const auto directory = !options.temporaryDirectory.empty()
+                           ? std::filesystem::path(options.temporaryDirectory)
+                           : std::filesystem::current_path(error);
   if (error) {
     return {};
   }
@@ -54,8 +56,8 @@ std::string makeTempPath(const std::string& suffix) {
     .string();
 }
 
-std::string makeSpoolPath() {
-  return makeTempPath(".mdat");
+std::string makeSpoolPath(const MuxerOptions& options) {
+  return makeTempPath(options, ".mdat");
 }
 
 std::vector<uint8_t> u64Bytes(const uint64_t value) {
@@ -129,7 +131,7 @@ std::unique_ptr<Mp4Muxer> Mp4Muxer::create(std::unique_ptr<MuxerOutput> output,
     normalized.fastStart && (!muxer->mOutput->isSeekable() || normalized.auxiliaryTracksInAxte);
   if (needsSpool) {
     muxer->mSpoolMode = true;
-    muxer->mSpoolPath = makeSpoolPath();
+    muxer->mSpoolPath = makeSpoolPath(normalized);
     if (muxer->mSpoolPath.empty()) {
       if (error != nullptr) {
         error->code = 4;
@@ -245,7 +247,7 @@ int Mp4Muxer::addTrack(const std::shared_ptr<MediaFormat>& format, const TrackOp
 
   if (mOptions.auxiliaryTracksInAxte && options.auxiliary) {
     if (mAxteMuxer == nullptr) {
-      mAxtePath = makeTempPath(".axte.tmp");
+      mAxtePath = makeTempPath(mOptions, ".axte.tmp");
       MuxerOptions cacheOptions = mOptions;
       cacheOptions.auxiliaryTracksInAxte = false;
       cacheOptions.fastStart = false;

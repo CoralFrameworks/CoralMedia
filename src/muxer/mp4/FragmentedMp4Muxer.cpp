@@ -283,6 +283,13 @@ bool FragmentedMp4Muxer::writeMoov(BoxWriter& writer) {
   }
 
   const size_t mvex = writer.beginBox("mvex");
+  if (mOptions.overallDurationHintUs > 0 && mOptions.movieTimescale > 0) {
+    const size_t mehd = writer.beginFullBox("mehd", 1, 0);
+    const auto timescale = static_cast<int64_t>(mOptions.movieTimescale);
+    const auto durationTicks = mOptions.overallDurationHintUs * timescale / 1'000'000;
+    writer.u64(static_cast<uint64_t>(durationTicks));
+    writer.endBox(mehd);
+  }
   for (const auto& track: mTracks) {
     const size_t trex = writer.beginFullBox("trex", 0, 0);
     writer.u32(static_cast<uint32_t>(track.id));

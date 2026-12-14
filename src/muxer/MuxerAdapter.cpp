@@ -82,6 +82,7 @@ public:
     TrackOptions options;
     if (format != nullptr) {
       options.language = format->getLanguage();
+      options.enabled = format->isEnabled();
     }
     const int track = mMuxer->addTrack(format, options);
     if (track < 0) {
@@ -89,6 +90,18 @@ public:
       mStatus = Status::kMuxerStatusError;
     }
     return track;
+  }
+
+  bool addMetadata(const std::shared_ptr<Metadata>& metadata) {
+    if (mMuxer == nullptr || mStatus != Status::kMuxerStatusPrepared || metadata == nullptr) {
+      return false;
+    }
+    if (!mMuxer->addMetadata(metadata)) {
+      MINILOG_ERROR("the native muxer rejected metadata: {}", mMuxer->getError().message);
+      mStatus = Status::kMuxerStatusError;
+      return false;
+    }
+    return true;
   }
 
   void writeFrame(const std::shared_ptr<AVPacketBuffer>& buffer) override {
@@ -161,6 +174,11 @@ public:
 };
 
 } // namespace
+
+bool addMetadataToMuxer(AVMediaMuxer* muxer, const std::shared_ptr<Metadata>& metadata) {
+  auto* adapter = dynamic_cast<MuxerAdapter*>(muxer);
+  return adapter != nullptr && adapter->addMetadata(metadata);
+}
 
 std::unique_ptr<AVMediaMuxer> createMuxerAdapter() {
   return std::make_unique<MuxerAdapter>();

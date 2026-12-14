@@ -1077,6 +1077,9 @@ bool requiresCodecSpecificData(const Codec codec) {
 }
 
 int32_t chooseTrackTimescale(const Codec codec, const MediaFormat& format) {
+  if (format.getMediaTimeScale() > 0) {
+    return format.getMediaTimeScale();
+  }
   if (isAudioCodec(codec)) {
     return format.getSampleRate() > 0 ? format.getSampleRate() : 48000;
   }

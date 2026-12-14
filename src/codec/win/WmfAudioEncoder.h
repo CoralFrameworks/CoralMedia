@@ -26,6 +26,7 @@
 
 #include <deque>
 #include <memory>
+#include <mutex>
 
 namespace coral {
 
@@ -117,6 +118,11 @@ private:
   std::deque<Microsoft::WRL::ComPtr<IMFSample>> mPendingInputSamples;
   std::deque<Microsoft::WRL::ComPtr<IMFSample>> mPendingOutputSamples;
   bool mWmfStarted = false;
+
+  // The writer thread pulls packets while the session's release path can release the encoder. Both
+  // touch the transform and the pending sample queues, so every entry point is serialized. Recursive
+  // because dequeueOutputBuffer() drains the input queue through pushInputSamples().
+  mutable std::recursive_mutex mMutex;
 };
 
 } // namespace coral

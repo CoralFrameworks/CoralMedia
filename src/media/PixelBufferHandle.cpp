@@ -143,6 +143,14 @@ const std::shared_ptr<PixelBufferStorage>& PixelBuffer::storage() const {
   return mStorage;
 }
 
+void PixelBuffer::setKeepAlive(std::shared_ptr<void> keepAlive) {
+  mKeepAlive = std::move(keepAlive);
+}
+
+const std::shared_ptr<void>& PixelBuffer::keepAlive() const {
+  return mKeepAlive;
+}
+
 int PixelBuffer::width() const {
   return mStorage->info().width;
 }

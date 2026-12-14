@@ -114,6 +114,16 @@ struct MuxerOptions {
   int64_t presentationDurationUs = 0;
   /** Write auxiliary tracks into an MP4-AT `axte` box instead of the primary movie. */
   bool auxiliaryTracksInAxte = false;
+  /**
+   * The directory temporary files (a fast-start spool, an auxiliary file) are created in. An empty
+   * string uses the current working directory.
+   */
+  std::string temporaryDirectory;
+  /**
+   * A hint of the total duration of a fragmented movie, in microseconds, or 0 when unknown. It is
+   * written as the movie extends header (`mehd`) duration when the file is fragmented.
+   */
+  int64_t overallDurationHintUs = 0;
 };
 
 struct Error {

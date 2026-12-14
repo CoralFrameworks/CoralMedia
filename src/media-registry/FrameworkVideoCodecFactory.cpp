@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <vector>
 
 #if defined(CORAL_SUPPORTS_FFMPEG)
 #if defined(__linux__)
@@ -35,6 +36,23 @@
 using namespace coral;
 
 namespace {
+
+/**
+ * One input sample kept while the platform decoder is tried.
+ *
+ * The decoder pool reuses its input buffers, so keeping the `shared_ptr` only remembered the last
+ * sample written into that pool slot. The fallback then replayed the same packet sixteen times and
+ * lost the keyframe, which made the software decoder report an MMCO reference error and produce no
+ * frame. The history owns the bytes.
+ */
+struct FallbackHistoryEntry {
+  std::vector<uint8_t> data;
+  int64_t timeUs = 0;
+  int streamIndex = 0;
+  bool keyFrame = false;
+  bool codecConfig = false;
+  bool firstSample = false;
+};
 
 /**
  * A video decoder that falls back to a software decoder when the platform decoder accepts input but
@@ -91,8 +109,20 @@ public:
   }
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) override {
-    if (inputBuffer != nullptr && !inputBuffer->flagsOnly()) {
-      history_.push_back(inputBuffer);
+    if (active_ == primary_.get() && !switched_ && outputs_ == 0 && inputBuffer != nullptr &&
+        !inputBuffer->flagsOnly() && inputBuffer->size() > 0 && inputBuffer->array() != nullptr) {
+      FallbackHistoryEntry entry;
+      entry.data.assign(inputBuffer->array(), inputBuffer->array() + inputBuffer->size());
+      entry.timeUs = inputBuffer->timeUs();
+      entry.streamIndex = inputBuffer->streamIndex();
+      entry.keyFrame = inputBuffer->isKeyFrame();
+      entry.codecConfig = inputBuffer->isCodecConfig();
+      entry.firstSample = inputBuffer->isFirstSample();
+      // Replaying from an arbitrary packet can start the software decoder mid-GOP, which is exactly
+      // what produces FFmpeg's "mmco: unref short failure". Keep the replay range anchored at the
+      // newest keyframe.
+      if (entry.keyFrame) history_.clear();
+      history_.push_back(std::move(entry));
       while (history_.size() > 32) {
         history_.pop_front();
       }
@@ -170,32 +200,29 @@ private:
     secondary_->flush();
     secondary_->start();
     active_ = secondary_.get();
-    // The history holds packets handed out by the primary decoder, so each of them belongs to the
-    // primary's pool. Queuing them into the secondary makes it recycle foreign buffers into its own
-    // available list, which overflows that list's count: the debug CRT then reports a vector
-    // subscript error on the decoder thread, which is a modal dialog, so the player appears to hang
-    // (and the release latch never completes). Copy the payload into the secondary's own buffers.
-    for (const auto& packet: history_) {
+    // The history owns the payloads, so a replay cannot recycle a primary pool buffer into the
+    // secondary. Each sample is still copied into a buffer the secondary allocated.
+    for (const FallbackHistoryEntry& packet: history_) {
       auto copy = secondary_->dequeueInputBuffer();
       if (copy == nullptr) {
         break;
       }
-      copy->ensureSpaceForWrite(packet->size());
-      if (packet->size() > 0 && packet->array() != nullptr && copy->array() != nullptr) {
-        std::memcpy(copy->array(), packet->array(), packet->size());
+      copy->ensureSpaceForWrite(packet.data.size());
+      if (!packet.data.empty() && copy->array() != nullptr) {
+        std::memcpy(copy->array(), packet.data.data(), packet.data.size());
       }
       // A packet is described by its limit and position, not only by its payload: without these the
       // decoder sees a zero-length sample.
       if (copy->data() != nullptr) {
-        copy->data()->limit(static_cast<int>(packet->size()));
+        copy->data()->limit(static_cast<int>(packet.data.size()));
         copy->data()->position(0);
       }
-      copy->timeUs(packet->timeUs());
-      copy->setStreamIndex(packet->streamIndex());
+      copy->timeUs(packet.timeUs);
+      copy->setStreamIndex(packet.streamIndex);
       copy->setFlags(AVBuffer::Flags::kNone);
-      if (packet->isKeyFrame()) copy->addFlag(AVBuffer::Flags::kKeyFrame);
-      if (packet->isCodecConfig()) copy->addFlag(AVBuffer::Flags::kCodecConfig);
-      if (packet->isFirstSample()) copy->addFlag(AVBuffer::Flags::kFirstSample);
+      if (packet.keyFrame) copy->addFlag(AVBuffer::Flags::kKeyFrame);
+      if (packet.codecConfig) copy->addFlag(AVBuffer::Flags::kCodecConfig);
+      if (packet.firstSample) copy->addFlag(AVBuffer::Flags::kFirstSample);
       secondary_->queueInputBuffer(std::move(copy));
     }
     history_.clear();
@@ -207,7 +234,7 @@ private:
   std::unique_ptr<VideoDecoder> secondary_;
   VideoDecoder* active_;
   std::shared_ptr<MediaFormat> format_;
-  std::deque<std::shared_ptr<AVPacketBuffer>> history_;
+  std::deque<FallbackHistoryEntry> history_;
   int64_t queued_ = 0;
   int64_t outputs_ = 0;
   bool switched_ = false;

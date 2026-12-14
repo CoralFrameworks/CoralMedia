@@ -175,6 +175,16 @@ public:
   [[nodiscard]] PixelFormat format() const;
   [[nodiscard]] int64_t timeUs() const;
 
+  /**
+   * An opaque ownership token kept alive for as long as this handle is alive.
+   *
+   * A decoder hands its frames a token that owns the decoder: a frame that outlives a decoder reset
+   * keeps the decoder and its buffer pool alive until the frame is released. This is the frame-side
+   * half of the decoder lease; it does not affect the pixels or the storage type.
+   */
+  void setKeepAlive(std::shared_ptr<void> keepAlive);
+  [[nodiscard]] const std::shared_ptr<void>& keepAlive() const;
+
   bool lock(PixelBufferLockMode mode, PixelBufferPlane* planes, uint32_t* planeCount);
   void unlock();
   bool nativeHandle(PixelBufferNativeHandleKind kind, void** handle,
@@ -187,6 +197,7 @@ private:
   explicit PixelBuffer(std::shared_ptr<PixelBufferStorage> storage);
 
   std::shared_ptr<PixelBufferStorage> mStorage;
+  std::shared_ptr<void> mKeepAlive;
 };
 
 } // namespace coral

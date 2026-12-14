@@ -26,10 +26,21 @@ namespace coral {
 namespace muxer {
 namespace {
 
+/**
+ * The filesystem path behind a UTF-8 string.
+ *
+ * `std::ofstream::open(std::string)` interprets the bytes as the ANSI code page on Windows, so a
+ * Chinese draft name produces a path the file cannot be opened at. The framework deals in UTF-8
+ * strings; every file operation on the output goes through this conversion.
+ */
+std::filesystem::path pathFromUtf8(const std::string& text) {
+  return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
 class FileMuxerOutput final : public MuxerOutput {
 public:
   explicit FileMuxerOutput(std::string path) noexcept
-      : mPath(std::move(path)) {
+      : mPath(pathFromUtf8(path)) {
     mStream.open(mPath, std::ios::binary | std::ios::trunc);
   }
 
@@ -140,7 +151,7 @@ public:
   }
 
 private:
-  std::string mPath;
+  std::filesystem::path mPath;
   mutable std::ofstream mStream;
 };
 

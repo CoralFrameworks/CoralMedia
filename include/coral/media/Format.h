@@ -93,6 +93,24 @@ public:
 
   void setLanguage(const std::string& language) { mLanguage = language; }
 
+  /**
+   * The media timescale a track of a written file should use, or 0 to let the container choose it.
+   *
+   * @discussion
+   * A caller that writes a track with AVAssetWriterInput.mediaTimeScale sets this on the format it
+   * hands to the muxer; the muxer's track timescale is what the sample timestamps are expressed in.
+   */
+  [[nodiscard]] int32_t getMediaTimeScale() const { return mMediaTimeScale; }
+
+  void setMediaTimeScale(const int32_t timeScale) {
+    mMediaTimeScale = timeScale > 0 ? timeScale : 0;
+  }
+
+  /** Whether the track is presented by default, i.e. AVAssetWriterInput.marksOutputTrackAsEnabled. */
+  [[nodiscard]] bool isEnabled() const { return mEnabled; }
+
+  void setEnabled(const bool enabled) { mEnabled = enabled; }
+
   [[nodiscard]] MediaSelectionFlags getSelectionFlags() const { return mSelectionFlags; }
 
   void setSelectionFlags(const MediaSelectionFlags flags) {
@@ -362,6 +380,12 @@ private:
    * applicable.
    */
   std::string mLanguage;
+
+  /** The track timescale requested for a written track, or 0 for the container default. */
+  int32_t mMediaTimeScale = 0;
+
+  /** Whether a track of a written file is enabled by default. */
+  bool mEnabled = true;
 
   /**
    * Media selection flags.

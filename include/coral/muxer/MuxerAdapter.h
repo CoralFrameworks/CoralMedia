@@ -23,6 +23,9 @@
 #include <memory>
 
 namespace coral {
+
+class Metadata;
+
 namespace muxer {
 
 /** An AVMediaMuxer over the native MP4/WebM/Ogg writers, for the existing AssetWriter path. */
@@ -31,6 +34,12 @@ std::unique_ptr<AVMediaMuxer> createMuxerAdapter(const MuxerOptions& options);
 
 /** A MediaMuxerFactory that creates the native writer adapter. */
 std::unique_ptr<MediaMuxerFactory> createMuxerAdapterFactory();
+
+/**
+ * Adds file-level metadata when @p muxer is the native muxer adapter. Returns false for other
+ * muxer implementations, which have no metadata API in the common AVMediaMuxer interface.
+ */
+bool addMetadataToMuxer(AVMediaMuxer* muxer, const std::shared_ptr<Metadata>& metadata);
 
 } // namespace muxer
 } // namespace coral

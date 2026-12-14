@@ -38,6 +38,7 @@ WmfAudioEncoder::~WmfAudioEncoder() {
 }
 
 bool WmfAudioEncoder::configure(const std::shared_ptr<MediaFormat>& format) {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (!format) {
     MINILOG_ERROR("failed to configure the audio encoder: the format is null");
     return false;
@@ -187,6 +188,7 @@ bool WmfAudioEncoder::refreshOutputFormat() {
 }
 
 void WmfAudioEncoder::start() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (!mTransform.isValid()) {
     return;
   }
@@ -194,6 +196,7 @@ void WmfAudioEncoder::start() {
 }
 
 void WmfAudioEncoder::stop() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (!mTransform.isValid()) {
     return;
   }
@@ -201,6 +204,7 @@ void WmfAudioEncoder::stop() {
 }
 
 void WmfAudioEncoder::flush() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (mTransform.isValid()) {
     mTransform.flush();
   }
@@ -213,6 +217,7 @@ void WmfAudioEncoder::flush() {
 }
 
 void WmfAudioEncoder::release() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   mTransform.release();
   mTransform.reset();
   mPendingInputSamples.clear();
@@ -227,6 +232,7 @@ void WmfAudioEncoder::release() {
 }
 
 std::shared_ptr<AVSampleBuffer> WmfAudioEncoder::dequeueInputBuffer() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (!mConfigured || mInputEndOfStream || mInputDequeued || mSampleBuffer == nullptr) {
     return nullptr;
   }
@@ -236,6 +242,7 @@ std::shared_ptr<AVSampleBuffer> WmfAudioEncoder::dequeueInputBuffer() {
 }
 
 void WmfAudioEncoder::queueInputBuffer(std::shared_ptr<AVSampleBuffer> inputBuffer) {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (!inputBuffer || !mTransform.isValid()) {
     return;
   }
@@ -274,6 +281,7 @@ void WmfAudioEncoder::queueInputBuffer(std::shared_ptr<AVSampleBuffer> inputBuff
 }
 
 bool WmfAudioEncoder::pushInputSamples() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   while (!mPendingInputSamples.empty()) {
     const auto result = mTransform.processInput(mPendingInputSamples.front().Get());
     if (result == MF_E_NOTACCEPTING) {
@@ -295,6 +303,7 @@ std::shared_ptr<AVPacketBuffer> WmfAudioEncoder::createEndOfStreamBuffer() {
 }
 
 std::shared_ptr<AVPacketBuffer> WmfAudioEncoder::dequeueOutputBuffer() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   if (!mConfigured || !mTransform.isValid() || mPacketBuffer == nullptr) {
     return nullptr;
   }
@@ -422,6 +431,7 @@ void WmfAudioEncoder::releaseOutputBuffer(const std::shared_ptr<AVPacketBuffer>&
 }
 
 void WmfAudioEncoder::signalEndOfInputStream() {
+  std::lock_guard<std::recursive_mutex> lock(mMutex);
   mInputEndOfStream = true;
 }
 
