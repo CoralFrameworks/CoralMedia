@@ -61,6 +61,30 @@ const char* convertToText<MediaCharacteristic>(const MediaCharacteristic charact
     case MediaCharacteristic::kMediaCharacteristicLegible: {
       return "MediaCharacteristicLegible";
     }
+    case MediaCharacteristic::kMediaCharacteristicContainsOnlyForcedSubtitles: {
+      return "MediaCharacteristicContainsOnlyForcedSubtitles";
+    }
+    case MediaCharacteristic::kMediaCharacteristicDescribesMusicAndSoundForAccessibility: {
+      return "MediaCharacteristicDescribesMusicAndSoundForAccessibility";
+    }
+    case MediaCharacteristic::kMediaCharacteristicDescribesVideoForAccessibility: {
+      return "MediaCharacteristicDescribesVideoForAccessibility";
+    }
+    case MediaCharacteristic::kMediaCharacteristicEasyToRead: {
+      return "MediaCharacteristicEasyToRead";
+    }
+    case MediaCharacteristic::kMediaCharacteristicIsMainProgramContent: {
+      return "MediaCharacteristicIsMainProgramContent";
+    }
+    case MediaCharacteristic::kMediaCharacteristicIsAuxiliaryContent: {
+      return "MediaCharacteristicIsAuxiliaryContent";
+    }
+    case MediaCharacteristic::kMediaCharacteristicTranscribesSpokenDialogForAccessibility: {
+      return "MediaCharacteristicTranscribesSpokenDialogForAccessibility";
+    }
+    case MediaCharacteristic::kMediaCharacteristicLanguageTranslation: {
+      return "MediaCharacteristicLanguageTranslation";
+    }
     case MediaCharacteristic::kMediaCharacteristicUnknown: {
       return "Unknown media characteristic";
     }

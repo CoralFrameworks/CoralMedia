@@ -97,6 +97,41 @@ enum class MediaCharacteristic : int8_t {
    * kMediaCharacteristicLegible.
    */
   kMediaCharacteristicLegible = 2,
+  /**
+   * A media characteristic that indicates that a subtitle track contains only the parts of the
+   * dialogue that are forced.
+   */
+  kMediaCharacteristicContainsOnlyForcedSubtitles = 3,
+  /**
+   * A media characteristic that indicates that the track describes music and sound effects for
+   * accessibility, for example an audio description.
+   */
+  kMediaCharacteristicDescribesMusicAndSoundForAccessibility = 4,
+  /**
+   * A media characteristic that indicates that the track describes the video for accessibility.
+   */
+  kMediaCharacteristicDescribesVideoForAccessibility = 5,
+  /**
+   * A media characteristic that indicates that the track is intended to be easy to read.
+   */
+  kMediaCharacteristicEasyToRead = 6,
+  /**
+   * A media characteristic that indicates that the track is main program content.
+   */
+  kMediaCharacteristicIsMainProgramContent = 7,
+  /**
+   * A media characteristic that indicates that the track is auxiliary content.
+   */
+  kMediaCharacteristicIsAuxiliaryContent = 8,
+  /**
+   * A media characteristic that indicates that the track transcribes spoken dialogue for
+   * accessibility.
+   */
+  kMediaCharacteristicTranscribesSpokenDialogForAccessibility = 9,
+  /**
+   * A media characteristic that indicates that the track is a translated version of the main track.
+   */
+  kMediaCharacteristicLanguageTranslation = 10,
 };
 
 /**
