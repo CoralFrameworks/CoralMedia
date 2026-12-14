@@ -384,6 +384,7 @@ std::shared_ptr<MediaFormat> FfmpegExtractor::getTrackFormat(int index) {
 
   if (codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
     format = MediaFormat::CreateVideoFormat(mime, codecpar->width, codecpar->height);
+    format->setRequiresFrameReordering(codecpar->video_delay > 0);
 
     auto pixelFormat = (AVPixelFormat)codecpar->format;
     switch (pixelFormat) {

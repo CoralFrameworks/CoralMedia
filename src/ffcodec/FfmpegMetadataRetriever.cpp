@@ -122,6 +122,7 @@ FfmpegMetadataRetriever::getTrackFormat(int trackIndex) {
   }
   if (codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
     format = MediaFormat::CreateVideoFormat(mime, codecpar->width, codecpar->height);
+    format->setRequiresFrameReordering(codecpar->video_delay > 0);
     if (stream->nb_frames > 0) {
       format->setFrameCount(stream->nb_frames);
     }
