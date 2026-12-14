@@ -288,8 +288,8 @@ void AVMpegPsExtractor::publishVideoFormat(Track& track) {
   auto format = MediaFormat::CreateVideoFormat(MimeTypes::VIDEO_MPEG2, track.width, track.height);
   format->setContainerMimeType(MimeTypes::VIDEO_PS);
   if (track.frameRateNumerator > 0 && track.frameRateDenominator > 0) {
-    format->setFrameRate(static_cast<float>(track.frameRateNumerator) /
-                         static_cast<float>(track.frameRateDenominator));
+    format->setFrameRateValue(static_cast<double>(track.frameRateNumerator) /
+                              static_cast<double>(track.frameRateDenominator));
   }
   track.output->format(format);
   track.formatPublished = true;

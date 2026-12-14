@@ -1803,12 +1803,18 @@ std::shared_ptr<MediaFormat> AVMatroskaExtractor::buildFormat(const Track& track
     if (track.video.rotationDegrees != 0) {
       format->setRotation(track.video.rotationDegrees);
     }
+    const int64_t timecodeScale = timecodeScale_ > 0 ? timecodeScale_ : kDefaultTimecodeScale;
+    const auto naturalTimeScale = kNanosPerSecond / timecodeScale;
+    if (naturalTimeScale > 0 &&
+        naturalTimeScale <= static_cast<int64_t>(std::numeric_limits<int>::max())) {
+      format->setNaturalTimeScale(static_cast<int>(naturalTimeScale));
+    }
     // The {@code DefaultDuration} of the track is the duration of one of its frames, which is the
     // rate a composition of the asset schedules its frames with.
     if (track.defaultDurationNs > 0) {
       const double rate = static_cast<double>(kNanosPerSecond) / track.defaultDurationNs;
       if (rate >= 1.0 && rate <= 1000.0) {
-        format->setFrameRate(static_cast<int>(std::lround(rate)));
+        format->setFrameRateValue(rate);
       }
     }
   } else if (track.isSubtitle) {

@@ -23,6 +23,7 @@
 #include <minilog/log.h>
 
 #include <algorithm>
+#include <limits>
 
 namespace coral {
 
@@ -448,8 +449,16 @@ std::shared_ptr<MediaFormat> FfmpegExtractor::getTrackFormat(int index) {
       format->setCodecSpecificData(0, codecpar->extradata, codecpar->extradata_size);
     }
 
-    int frameRate = (int)av_q2d(stream->avg_frame_rate);
-    format->setFrameRate(frameRate);
+    const auto frameRate = av_q2d(stream->avg_frame_rate);
+    format->setFrameRateValue(frameRate);
+    if (stream->time_base.num > 0 && stream->time_base.den > 0) {
+      const auto naturalTimeScale = static_cast<int64_t>(stream->time_base.den) /
+                                    stream->time_base.num;
+      if (naturalTimeScale > 0 &&
+          naturalTimeScale <= static_cast<int64_t>(std::numeric_limits<int>::max())) {
+        format->setNaturalTimeScale(static_cast<int>(naturalTimeScale));
+      }
+    }
 #ifndef NDEBUG
     MINILOG_DEBUG(
         "codecpar {{\n id={}, tag={}, time_base={{ {}, {} }}, format={}, bit_rate={}, frame_rate={}, width={}, height={}\n}}",

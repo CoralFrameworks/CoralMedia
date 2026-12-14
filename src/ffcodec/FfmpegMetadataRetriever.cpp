@@ -141,11 +141,18 @@ FfmpegMetadataRetriever::getTrackFormat(int trackIndex) {
       }
     }
     format->setRotation(rotateDegree);
-    auto frameRate = (int)av_q2d(av_guess_frame_rate(pFormatContext, stream, nullptr));
+    auto frameRate = av_q2d(av_guess_frame_rate(pFormatContext, stream, nullptr));
     if (frameRate <= 0) {
       frameRate = Definitions::DEFAULT_FRAME_RATE;
     }
-    format->setFrameRate(frameRate);
+    format->setFrameRateValue(frameRate);
+    if (stream->time_base.num > 0 && stream->time_base.den > 0) {
+      const auto naturalTimeScale = static_cast<int64_t>(stream->time_base.den) /
+                                    stream->time_base.num;
+      if (naturalTimeScale > 0) {
+        format->setNaturalTimeScale(static_cast<int>(naturalTimeScale));
+      }
+    }
   }
 
   if (format != nullptr) {

@@ -225,7 +225,41 @@ public:
 
   [[nodiscard]] int getFrameRate() const { return mFrameRate; }
 
-  void setFrameRate(const int frameRate) { mFrameRate = frameRate; }
+  void setFrameRate(const int frameRate) {
+    mFrameRate = frameRate;
+    mFrameRateValue = frameRate > 0 ? static_cast<double>(frameRate) : 0.0;
+  }
+
+  /**
+   * The frame rate in frames per second, retaining a fractional rate such as 29.97.
+   *
+   * @discussion
+   * {@link getFrameRate()} keeps the integer field used by codecs and muxers; this value is the
+   * exact rate the container declared. A format whose rate was set through {@link setFrameRate()}
+   * reports the same value as that integer.
+   */
+  [[nodiscard]] double getFrameRateValue() const { return mFrameRateValue; }
+
+  void setFrameRateValue(const double frameRate) {
+    if (frameRate > 0.0) {
+      mFrameRateValue = frameRate;
+      mFrameRate = static_cast<int>(frameRate + 0.5);
+    } else {
+      mFrameRateValue = 0.0;
+      mFrameRate = NO_VALUE;
+    }
+  }
+
+  /**
+   * The natural timescale of the track's container samples, or 0 when the container did not
+   * declare one. For example an MP4 video track commonly uses its media timescale rather than its
+   * frame rate, and audio uses its sample rate.
+   */
+  [[nodiscard]] int getNaturalTimeScale() const { return mNaturalTimeScale; }
+
+  void setNaturalTimeScale(const int timeScale) {
+    mNaturalTimeScale = timeScale > 0 ? timeScale : 0;
+  }
 
   [[nodiscard]] int getIFrameInterval() const { return mIFrameInterval; }
 
@@ -508,6 +542,10 @@ private:
    * The frame rate in frames per second, or {@link Definitions::kUnspecified} if unknown or not applicable.
    */
   int mFrameRate;
+  /** The exact frame rate including a fractional part, or 0 when unknown. */
+  double mFrameRateValue = 0.0;
+  /** The natural timescale of the track's samples, or 0 when the container did not declare one. */
+  int mNaturalTimeScale = 0;
 
   /**
    * The clockwise rotation that should be applied to the video for it to be rendered in the correct orientation,

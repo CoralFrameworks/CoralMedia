@@ -3351,6 +3351,7 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
     // rate whose most frequent duration is not representative, leaves the rate unset rather than
     // reporting one the container did not declare.
     if (track.timescale > 0) {
+      format->setNaturalTimeScale(static_cast<int>(track.timescale));
       const TimeToSampleEntry* frameEntry = nullptr;
       for (const TimeToSampleEntry& entry : track.timeToSample) {
         if (entry.sampleDelta == 0) {
@@ -3363,7 +3364,7 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
       if (frameEntry != nullptr) {
         const double rate = static_cast<double>(track.timescale) / frameEntry->sampleDelta;
         if (rate >= 1.0 && rate <= 1000.0) {
-          format->setFrameRate(static_cast<int>(std::lround(rate)));
+          format->setFrameRateValue(rate);
         }
       }
     }
