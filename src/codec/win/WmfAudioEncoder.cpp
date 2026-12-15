@@ -394,9 +394,10 @@ bool WmfAudioEncoder::fillOutputBuffer(const std::shared_ptr<AVPacketBuffer>& pa
   BYTE* data = nullptr;
   DWORD maxLength = 0;
   DWORD currentLength = 0;
-  result = buffer->Lock(&data, &maxLength, &currentLength);
-  if (FAILED(result)) {
-    WmfMediaUtils::handleHresult(nullptr, result, "failed to lock the encoded audio buffer");
+  WmfMediaBufferLock guard(buffer.Get());
+  if (!guard.lock(&data, &maxLength, &currentLength)) {
+    WmfMediaUtils::handleHresult(nullptr, guard.lastResult(),
+      "failed to lock the encoded audio buffer");
     return false;
   }
 
@@ -408,7 +409,6 @@ bool WmfAudioEncoder::fillOutputBuffer(const std::shared_ptr<AVPacketBuffer>& pa
     outputData->put(data, currentLength);
   }
   outputData->flip();
-  buffer->Unlock();
 
   UINT32 cleanPoint = 0;
   if (!FAILED(sample->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint)) && cleanPoint) {

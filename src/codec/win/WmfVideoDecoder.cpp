@@ -895,19 +895,19 @@ WmfVideoDecoder::createFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& samp
   LONG pitch = 0;
   bool locked2D = false;
   Microsoft::WRL::ComPtr<IMF2DBuffer> buffer2D;
-  if (SUCCEEDED(buffer.As(&buffer2D)) && buffer2D != nullptr) {
-    if (FAILED(buffer2D->Lock2D(&scanline0, &pitch))) {
-      locked2D = false;
-    } else {
-      locked2D = true;
-    }
+  const bool has2D = SUCCEEDED(buffer.As(&buffer2D)) && buffer2D != nullptr;
+  WmfMediaBuffer2DLock lock2D(has2D ? buffer2D.Get() : nullptr);
+  if (has2D) {
+    locked2D = lock2D.lock(&scanline0, &pitch);
   }
 
+  WmfMediaBufferLock lock1D(buffer.Get());
   if (!locked2D) {
     BYTE* data = nullptr;
     DWORD maxLength = 0;
-    if (FAILED(buffer->Lock(&data, &maxLength, nullptr))) {
-      WmfMediaUtils::handleHresult(nullptr, result, "failed to lock the decoded video buffer");
+    if (!lock1D.lock(&data, &maxLength, nullptr)) {
+      WmfMediaUtils::handleHresult(nullptr, lock1D.lastResult(),
+        "failed to lock the decoded video buffer");
       return nullptr;
     }
     scanline0 = data;
@@ -973,12 +973,6 @@ WmfVideoDecoder::createFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& samp
         rowOf(vPlane, row, chromaHeight), static_cast<size_t>(chromaStride));
     }
     frameBuffer = std::move(i420);
-  }
-
-  if (locked2D) {
-    buffer2D->Unlock2D();
-  } else {
-    buffer->Unlock();
   }
 
   if (frameBuffer != nullptr) {

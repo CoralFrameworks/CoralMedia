@@ -638,13 +638,12 @@ WmfMediaUtils::createSample(const uint8_t* data, const size_t size, const int64_
   if (size > 0 && data != nullptr) {
     BYTE* target = nullptr;
     DWORD maxLength = 0;
-    result = buffer->Lock(&target, &maxLength, nullptr);
-    if (FAILED(result)) {
-      handleHresult(nullptr, result, "IMFMediaBuffer::Lock failed");
+    WmfMediaBufferLock guard(buffer.Get());
+    if (!guard.lock(&target, &maxLength, nullptr)) {
+      handleHresult(nullptr, guard.lastResult(), "IMFMediaBuffer::Lock failed");
       return nullptr;
     }
     memcpy(target, data, size);
-    buffer->Unlock();
   }
 
   buffer->SetCurrentLength(static_cast<DWORD>(size));

@@ -368,7 +368,8 @@ void WmfMediaExtractor::emitSample(Track& track) {
   BYTE* data = nullptr;
   DWORD maxLength = 0;
   DWORD currentLength = 0;
-  if (FAILED(buffer->Lock(&data, &maxLength, &currentLength))) {
+  WmfMediaBufferLock guard(buffer.Get());
+  if (!guard.lock(&data, &maxLength, &currentLength)) {
     return;
   }
 
@@ -382,7 +383,6 @@ void WmfMediaExtractor::emitSample(Track& track) {
     track.output->sample(AVSample(track.trackId, timeUs, toSampleFlags(flags),
         std::make_shared<AVBlockBuffer>(data, static_cast<uint32_t>(currentLength))));
   }
-  buffer->Unlock();
 
   if (mCurrentPosition == Definitions::kPositionUnset) {
     mCurrentPosition = currentLength;

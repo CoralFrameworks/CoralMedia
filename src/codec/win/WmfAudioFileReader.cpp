@@ -236,9 +236,9 @@ int64_t WmfAudioFileReader::readIntoBuffer(uint8_t* outBuffer, const int64_t buf
     BYTE* data = nullptr;
     DWORD maxLen = 0;
     DWORD curLen = 0;
-    const auto lockResult = buffer->Lock(&data, &maxLen, &curLen);
-    if (FAILED(lockResult)) {
-      WmfMediaUtils::handleHresult(outError, lockResult, "IMFMediaBuffer::Lock failed");
+    WmfMediaBufferLock guard(buffer.Get());
+    if (!guard.lock(&data, &maxLen, &curLen)) {
+      WmfMediaUtils::handleHresult(outError, guard.lastResult(), "IMFMediaBuffer::Lock failed");
       break;
     }
 
@@ -254,10 +254,8 @@ int64_t WmfAudioFileReader::readIntoBuffer(uint8_t* outBuffer, const int64_t buf
       // The sample does not fit into the buffer, the rest of it is delivered by the next read.
       mPendingData.assign(data + toCopy, data + curLen);
       mPendingOffset = 0;
-      buffer->Unlock();
       break;
     }
-    buffer->Unlock();
   }
 
   const auto frames = static_cast<int64_t>(bytesWritten / mBytesPerFrame);

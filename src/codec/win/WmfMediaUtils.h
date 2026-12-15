@@ -39,6 +39,86 @@
 namespace coral {
 
 /**
+ * Locks an `IMFMediaBuffer` for as long as the guard is alive.
+ *
+ * <p>A Media Foundation buffer is like a plane lock: every path after a successful `Lock` has to
+ * call `Unlock`, including the paths that fail because an allocation or a downstream copy threw.
+ * The guard makes the release unconditional and keeps the call sites from having to repeat it.
+ */
+class WmfMediaBufferLock final {
+public:
+  explicit WmfMediaBufferLock(IMFMediaBuffer* buffer) noexcept : mBuffer(buffer) {
+  }
+
+  ~WmfMediaBufferLock() {
+    unlock();
+  }
+
+  WmfMediaBufferLock(const WmfMediaBufferLock&) = delete;
+  WmfMediaBufferLock& operator=(const WmfMediaBufferLock&) = delete;
+
+  bool lock(BYTE** data, DWORD* maxLength, DWORD* currentLength) noexcept {
+    if (mBuffer == nullptr || mLocked) {
+      return false;
+    }
+    mResult = mBuffer->Lock(data, maxLength, currentLength);
+    mLocked = SUCCEEDED(mResult);
+    return mLocked;
+  }
+
+  [[nodiscard]] HRESULT lastResult() const noexcept { return mResult; }
+
+  void unlock() noexcept {
+    if (mLocked && mBuffer != nullptr) {
+      mBuffer->Unlock();
+      mLocked = false;
+    }
+  }
+
+private:
+  IMFMediaBuffer* mBuffer = nullptr;
+  bool mLocked = false;
+  HRESULT mResult = E_FAIL;
+};
+
+/** The 2D counterpart of {@link WmfMediaBufferLock} for an `IMF2DBuffer`. */
+class WmfMediaBuffer2DLock final {
+public:
+  explicit WmfMediaBuffer2DLock(IMF2DBuffer* buffer) noexcept : mBuffer(buffer) {
+  }
+
+  ~WmfMediaBuffer2DLock() {
+    unlock();
+  }
+
+  WmfMediaBuffer2DLock(const WmfMediaBuffer2DLock&) = delete;
+  WmfMediaBuffer2DLock& operator=(const WmfMediaBuffer2DLock&) = delete;
+
+  bool lock(BYTE** scanline, LONG* pitch) noexcept {
+    if (mBuffer == nullptr || mLocked) {
+      return false;
+    }
+    mResult = mBuffer->Lock2D(scanline, pitch);
+    mLocked = SUCCEEDED(mResult);
+    return mLocked;
+  }
+
+  [[nodiscard]] HRESULT lastResult() const noexcept { return mResult; }
+
+  void unlock() noexcept {
+    if (mLocked && mBuffer != nullptr) {
+      mBuffer->Unlock2D();
+      mLocked = false;
+    }
+  }
+
+private:
+  IMF2DBuffer* mBuffer = nullptr;
+  bool mLocked = false;
+  HRESULT mResult = E_FAIL;
+};
+
+/**
  * The shared helpers for the Windows Media Foundation based implementations.
  */
 class WmfMediaUtils final {

@@ -565,7 +565,8 @@ std::shared_ptr<AVPacketBuffer> WmfHardwareVideoEncoder::dequeueOutputBuffer() {
   BYTE* data = nullptr;
   DWORD maxLength = 0;
   DWORD currentLength = 0;
-  if (FAILED(buffer->Lock(&data, &maxLength, &currentLength))) {
+  WmfMediaBufferLock guard(buffer.Get());
+  if (!guard.lock(&data, &maxLength, &currentLength)) {
     return nullptr;
   }
 
@@ -583,7 +584,6 @@ std::shared_ptr<AVPacketBuffer> WmfHardwareVideoEncoder::dequeueOutputBuffer() {
   if (SUCCEEDED(sample->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint)) && cleanPoint) {
     mPacketBuffer->addFlag(AVBufferFlags::kKeyFrame);
   }
-  buffer->Unlock();
   return mPacketBuffer;
 }
 
@@ -683,7 +683,6 @@ bool WmfHardwareVideoEncoder::isSupported(const VideoCodecType formatType) {
 }
 
 } // namespace coral
-
 
 
 

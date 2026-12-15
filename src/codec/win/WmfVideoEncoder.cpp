@@ -502,9 +502,10 @@ bool WmfVideoEncoder::fillOutputBuffer(const std::shared_ptr<AVPacketBuffer>& pa
   BYTE* data = nullptr;
   DWORD maxLength = 0;
   DWORD currentLength = 0;
-  result = buffer->Lock(&data, &maxLength, &currentLength);
-  if (FAILED(result)) {
-    WmfMediaUtils::handleHresult(nullptr, result, "failed to lock the encoded video buffer");
+  WmfMediaBufferLock guard(buffer.Get());
+  if (!guard.lock(&data, &maxLength, &currentLength)) {
+    WmfMediaUtils::handleHresult(nullptr, guard.lastResult(),
+      "failed to lock the encoded video buffer");
     return false;
   }
 
@@ -521,7 +522,6 @@ bool WmfVideoEncoder::fillOutputBuffer(const std::shared_ptr<AVPacketBuffer>& pa
   if (!FAILED(sample->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint)) && cleanPoint) {
     packetBuffer->addFlag(AVBufferFlags::kKeyFrame);
   }
-  buffer->Unlock();
   return true;
 }
 
