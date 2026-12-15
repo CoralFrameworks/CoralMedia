@@ -777,7 +777,7 @@ AVCue::VerticalType parseVerticalType(const std::string_view value) {
   return AVCue::VerticalType::kUnset;
 }
 
-} // namespace
+} // namespace anonymous
 
 void applyCueDefaults(AVCue& cue) {
   cue.textAlignment = AVCue::Alignment::kCenter;

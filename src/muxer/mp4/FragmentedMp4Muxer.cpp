@@ -38,7 +38,7 @@ constexpr uint32_t kKeyFrameFlag = static_cast<uint32_t>(SampleFlag::kKeyFrame);
 constexpr uint32_t kSyncSampleFlags = 0x02000000;
 constexpr uint32_t kNonSyncSampleFlags = 0x01010000;
 
-} // namespace
+} // namespace anonymous
 
 FragmentedMp4Muxer::FragmentedMp4Muxer(std::unique_ptr<MuxerOutput> output, MuxerOptions options) noexcept
         : mOutput(std::move(output)),

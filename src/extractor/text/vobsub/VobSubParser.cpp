@@ -60,7 +60,7 @@ struct NibbleReader final {
   }
 };
 
-} // namespace
+} // namespace anonymous
 
 class AVVobSubParser::Impl final {
 public:

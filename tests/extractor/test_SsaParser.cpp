@@ -99,7 +99,7 @@ bool hasColor(const AVCue& cue, const uint32_t color) {
   return false;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVSsaParserTest, ParsesTheHeaderAndTheDialogueLine) {
   const auto results =

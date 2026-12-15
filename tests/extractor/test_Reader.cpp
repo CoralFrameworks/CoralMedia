@@ -677,7 +677,8 @@ std::vector<uint8_t> buildFragmentedCencSeigMp4() {
   return file;
 }
 
-} // namespace
+} // namespace anonymous
+
 TEST(AVReaderTest, DetectsAndExtractsAnMp4File) {
   const int sampleCount = 12;
   auto media = coral::test::buildMp4(sampleCount);

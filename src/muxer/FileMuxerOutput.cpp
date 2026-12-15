@@ -155,7 +155,7 @@ private:
   mutable std::ofstream mStream;
 };
 
-} // namespace
+} // namespace anonymous
 
 std::unique_ptr<MuxerOutput> openFileOutput(const std::string& path, std::string* error) {
   auto output = std::make_unique<FileMuxerOutput>(path);

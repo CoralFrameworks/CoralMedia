@@ -270,7 +270,7 @@ ColorInfo mergeColorInfo(const ColorInfo& container, const ColorInfo& codec) {
   return merged;
 }
 
-} // namespace
+} // namespace anonymous
 
 DarwinVideoDecoder::DarwinVideoDecoder() = default;
 

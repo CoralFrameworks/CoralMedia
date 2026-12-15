@@ -98,7 +98,7 @@ std::vector<uint8_t> seiNal(const std::vector<uint8_t>& cc, const bool hevc = fa
   return nal;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVCea708ParserTest, ParsesADefineWindowAndText) {
   const auto results = parseCea708(ccData(textCommands("Hello")));

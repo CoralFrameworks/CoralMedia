@@ -107,7 +107,7 @@ const std::string* findText(const std::shared_ptr<Metadata>& metadata, const std
   return nullptr;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(MetadataContainerTest, ReadsTheCommentsOfAFlacStream) {
   const auto media =

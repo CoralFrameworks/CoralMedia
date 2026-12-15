@@ -33,7 +33,7 @@ uint8_t inverseSbox(const uint8_t value) {
   return 0;
 }
 
-} // namespace
+} // namespace anonymous
 
 uint8_t Aes128CbcDecryptor::multiply(uint8_t a, uint8_t b) {
   uint8_t result = 0;

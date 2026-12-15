@@ -102,7 +102,7 @@ std::vector<uint8_t> readFileStart(const std::filesystem::path& path, const size
   return data;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AdtsMuxerTest, WritesOneAdtsHeaderPerAacSample) {
   const auto output = std::filesystem::current_path() / "coral-adts.aac";

@@ -38,7 +38,7 @@ std::vector<uint8_t> readFile(const std::string& path) {
   return std::vector<uint8_t>(std::istreambuf_iterator<char>(input), {});
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVTx3gParserTest, ParsesTheInlineColourAndStyleOfASample) {
   const std::string base = std::string(CORAL_ASSETS_DIR) + "/subtitle/tx3g/";

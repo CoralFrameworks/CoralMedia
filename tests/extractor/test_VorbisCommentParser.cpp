@@ -67,7 +67,7 @@ const TextMetadataEntry* findText(const std::shared_ptr<Metadata>& metadata,
   return nullptr;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVVorbisCommentParserTest, ParsesTheVendorAndTheComments) {
   std::vector<uint8_t> block;

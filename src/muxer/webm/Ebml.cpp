@@ -45,7 +45,7 @@ int sizeLength(const uint64_t value) {
   return 8;
 }
 
-} // namespace
+} // namespace anonymous
 
 void putId(std::vector<uint8_t>& data, const uint32_t id) {
   const int count = idSize(id);

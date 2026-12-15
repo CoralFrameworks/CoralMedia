@@ -28,7 +28,7 @@ namespace {
 
 constexpr uint32_t kSampleFlagKeyFrame = 1u << 0;
 
-} // namespace
+} // namespace anonymous
 
 SampleTable::SampleTable(const int32_t timescale)
         : mTimescale(timescale > 0 ? timescale : 90000) {}

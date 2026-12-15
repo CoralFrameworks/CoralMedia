@@ -102,5 +102,5 @@ TEST(MediaCancellationTest, ConcurrentCancellationNotifiesOnce) {
   EXPECT_EQ(calls.load(), 1);
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

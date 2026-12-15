@@ -44,7 +44,7 @@ std::string normalizeLanguage(const std::string& language) {
   return code.size() == 3 ? code : "und";
 }
 
-} // namespace
+} // namespace anonymous
 
 int64_t scaleUsToTicks(const int64_t timeUs, const int64_t timescale) {
   if (timescale <= 0) {

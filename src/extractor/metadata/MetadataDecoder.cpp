@@ -158,7 +158,7 @@ public:
   }
 };
 
-} // namespace
+} // namespace anonymous
 
 std::unique_ptr<AVMetadataDecoderFactory> createDefaultMetadataDecoderFactory() {
   return std::unique_ptr<AVMetadataDecoderFactory>(new AVDefaultMetadataDecoderFactory());

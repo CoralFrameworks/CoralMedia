@@ -68,7 +68,7 @@ std::vector<uint8_t> u64Bytes(const uint64_t value) {
   return data;
 }
 
-} // namespace
+} // namespace anonymous
 
 Mp4Muxer::Mp4Muxer(std::unique_ptr<MuxerOutput> output, MuxerOptions options) noexcept
         : mOutput(std::move(output)),

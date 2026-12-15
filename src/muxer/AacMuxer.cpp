@@ -55,7 +55,7 @@ bool parseAudioSpecificConfig(const std::vector<uint8_t>& config, int& objectTyp
   return objectType > 0 && objectType < 32;
 }
 
-} // namespace
+} // namespace anonymous
 
 AacMuxer::AacMuxer(std::unique_ptr<MuxerOutput> output, MuxerOptions options) noexcept
     : mOutput(std::move(output)),

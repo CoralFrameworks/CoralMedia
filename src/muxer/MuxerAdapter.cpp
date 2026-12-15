@@ -173,7 +173,7 @@ public:
   }
 };
 
-} // namespace
+} // namespace anonymous
 
 bool addMetadataToMuxer(AVMediaMuxer* muxer, const std::shared_ptr<Metadata>& metadata) {
   auto* adapter = dynamic_cast<MuxerAdapter*>(muxer);

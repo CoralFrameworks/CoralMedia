@@ -94,7 +94,7 @@ void appendChange(std::vector<std::string>& changes, const std::string& field, c
   return name != "." && name != "..";
 }
 
-} // namespace
+} // namespace anonymous
 
 MediaExecutorConfig MediaExecutorConfig::defaults(const uint32_t hardwareConcurrency) {
   uint32_t cores = hardwareConcurrency;

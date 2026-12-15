@@ -37,7 +37,7 @@ void invokeCancellationCallback(const MediaCancelToken::Callback& callback, cons
   }
 }
 
-} // namespace
+} // namespace anonymous
 
 struct MediaCancelToken::State {
   mutable coral::Mutex mutex;

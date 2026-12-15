@@ -567,7 +567,7 @@ std::string mimeOfFirstTrack(const std::filesystem::path& output) {
   return formats.front()->getMimeType();
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(Mp4MuxerTest, RemuxesH264AndAac) {
   const auto input = fixturePath("video720p_5s.mp4");
@@ -1591,7 +1591,7 @@ std::vector<uint8_t> makeHdrStaticInfo() {
   return info;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(Mp4MuxerTest, WritesMdcvAndClliFromHdrStaticInfo) {
   const auto input = assetPath("video/hdr10-video-with-sdr-container.mp4");

@@ -287,7 +287,7 @@ std::vector<uint8_t> makeTrackEntry(const int number, const int trackId, const W
   return element(kTrackEntry, payload);
 }
 
-} // namespace
+} // namespace anonymous
 
 WebmMuxer::WebmMuxer(std::unique_ptr<MuxerOutput> output, MuxerOptions options) noexcept
     : mOutput(std::move(output)),

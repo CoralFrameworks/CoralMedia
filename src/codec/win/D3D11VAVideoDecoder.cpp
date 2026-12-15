@@ -123,7 +123,7 @@ bool isSupportedSps(const d3d11va::Sps& sps, const d3d11va::Pps& pps) {
   return pps.numSliceGroupsMinus1 == 0 && !pps.scalingMatrixPresent;
 }
 
-} // namespace
+} // namespace anonymous
 
 D3D11VAVideoDecoder::D3D11VAVideoDecoder() = default;
 
@@ -685,7 +685,8 @@ void decryptSecurePacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
   }
   inputBuffer->setCryptoInfo(nullptr);
 }
-} // namespace
+
+} // namespace anonymous
 
 void D3D11VAVideoDecoder::queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
     const std::shared_ptr<CryptoInfo>& cryptoInfo) {

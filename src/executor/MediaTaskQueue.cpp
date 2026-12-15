@@ -28,7 +28,7 @@ constexpr const char* kDefaultTenant = "_default";
   return spec.metadata.tenantId.empty() ? std::string(kDefaultTenant) : spec.metadata.tenantId;
 }
 
-} // namespace
+} // namespace anonymous
 
 MediaTaskQueue::MediaTaskQueue(const std::size_t capacity)
         : mCapacity(capacity == 0 ? 1 : capacity) {}

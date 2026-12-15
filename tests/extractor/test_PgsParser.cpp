@@ -768,7 +768,7 @@ TEST(AVPgsParserTest, RandomMixedDisplaySetsStayWellFormed) {
   }
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVPgsParserTest, ParsesASmallDisplaySetIntoABitmap) {
   const auto stream = makeDisplaySet();

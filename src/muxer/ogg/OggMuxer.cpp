@@ -200,7 +200,7 @@ int64_t packetDurationUs(const OggCodec codec, const int sampleRate) {
   return std::max<int64_t>(1, std::llround(1024.0 * 1'000'000.0 / std::max(1, sampleRate)));
 }
 
-} // namespace
+} // namespace anonymous
 
 OggMuxer::OggMuxer(std::unique_ptr<MuxerOutput> output, MuxerOptions options) noexcept
     : mOutput(std::move(output)),

@@ -52,7 +52,7 @@ std::string toLowerAscii(const std::string& value) {
   return lower;
 }
 
-} // namespace
+} // namespace anonymous
 
 size_t AVVorbisCommentParser::parse(const uint8_t* data, const size_t size,
                                     const std::shared_ptr<Metadata>& metadata) {

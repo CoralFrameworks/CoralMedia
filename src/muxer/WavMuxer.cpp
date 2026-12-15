@@ -44,7 +44,7 @@ bool isRawAudio(const std::shared_ptr<MediaFormat>& format) {
           format->getMimeType() == "audio/raw" || format->getMimeType() == "audio/wav");
 }
 
-} // namespace
+} // namespace anonymous
 
 WavMuxer::WavMuxer(std::unique_ptr<MuxerOutput> output, MuxerOptions options) noexcept
     : mOutput(std::move(output)),

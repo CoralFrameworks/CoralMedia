@@ -43,7 +43,7 @@ AVCue makeTextCue(const std::string& text, const int zIndex = 0) {
   return cue;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVCueTest, IsEmptyWithoutTextAndWithoutAPicture) {
   const AVCue cue;

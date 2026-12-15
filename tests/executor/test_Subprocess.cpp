@@ -191,5 +191,5 @@ TEST(MediaSubprocessTest, ForwardsStdoutChunks) {
   EXPECT_NE(collected.find("chunked-output"), std::string::npos);
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

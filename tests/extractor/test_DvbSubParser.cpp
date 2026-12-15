@@ -82,7 +82,7 @@ std::vector<uint8_t> makeStream() {
   return stream;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVDvbSubParserTest, PaintsTheBottomFieldBelowTheTopField) {
   std::vector<uint8_t> stream;

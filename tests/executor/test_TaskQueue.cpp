@@ -33,7 +33,7 @@ MediaQueuedTask makeItem(const MediaTaskHandle& handle, const std::chrono::stead
   return item;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(MediaTaskQueueTest, PopsByPriority) {
   MediaTaskQueue queue(16);

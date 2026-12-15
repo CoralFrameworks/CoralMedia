@@ -975,7 +975,7 @@ void writeAudioSampleEntry(BoxWriter& writer, const char* fourcc, const MediaFor
   writer.endBox(entry);
 }
 
-} // namespace
+} // namespace anonymous
 
 Codec codecFor(const MediaFormat& format) {
   const std::string& mime = format.getMimeType();

@@ -65,7 +65,7 @@ public:
   }
 };
 
-} // namespace
+} // namespace anonymous
 
 std::unique_ptr<MuxerFactory> createMuxerFactory() {
   return std::make_unique<BuiltinMuxerFactory>();

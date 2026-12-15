@@ -99,7 +99,7 @@ AVFileType fileTypeOf(const MuxerFormat format) {
   return format == MuxerFormat::kMuxerFormat3Gpp ? AVFileType3GPP : AVFileTypeMPEG4;
 }
 
-} // namespace
+} // namespace anonymous
 
 /**
  * The platform state of the muxer: the asset writer, and the input of every track.

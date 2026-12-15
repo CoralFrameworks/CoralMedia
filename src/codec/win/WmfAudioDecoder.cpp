@@ -60,7 +60,8 @@ void decryptAudioPacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
   }
   inputBuffer->setCryptoInfo(nullptr);
 }
-} // namespace
+
+} // namespace anonymous
 
 namespace {
 constexpr int DEFAULT_MAX_INPUT_SIZE = 64 * 1024;

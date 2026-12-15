@@ -39,7 +39,7 @@ constexpr const char* kDefaultTenant = "_default";
   return fraction > 1.0 ? 1.0 : fraction;
 }
 
-} // namespace
+} // namespace anonymous
 
 MediaTaskControl::MediaTaskControl(MediaTaskSpec spec, MediaTaskRef task, std::string id, MediaCancelToken token)
         : mSpec(std::move(spec)),

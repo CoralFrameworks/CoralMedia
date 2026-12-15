@@ -124,7 +124,7 @@ std::vector<uint8_t> utf8Text(const std::string& text) {
   return payload;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVId3ParserTest, RecognisesTheTagAndItsSize) {
   const auto tag = makeTag(3, makeFrame("TIT2", utf8Text("Title")));

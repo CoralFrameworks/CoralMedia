@@ -54,7 +54,7 @@ std::string wrap(const std::string& body) {
   return "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>" + body + "</div></body></tt>";
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVTtmlParserTest, ParsesAParagraphWithItsTiming) {
   const auto results = parseTtml(wrap(

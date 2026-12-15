@@ -716,7 +716,7 @@ void parseHeaderSections(text::Reader& reader, bool& haveStyles,
   }
 }
 
-} // namespace
+} // namespace anonymous
 
 struct AVSsaParser::Impl final {
   bool haveInitializationData = false;

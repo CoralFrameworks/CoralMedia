@@ -706,7 +706,7 @@ void report(const char* stage, const StageResult& result) {
   std::printf("[%s] %-7s %s\n", outcomeName(result.outcome), stage, result.detail.c_str());
 }
 
-} // namespace
+} // namespace anonymous
 
 int main(int argc, char** argv) {
   Options options;

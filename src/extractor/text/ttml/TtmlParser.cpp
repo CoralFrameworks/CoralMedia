@@ -537,7 +537,7 @@ AVCueSpan makeStyleSpan(const Style& style, size_t start, size_t end) {
   return span;
 }
 
-} // namespace
+} // namespace anonymous
 
 class AVTtmlParser::Impl final {
 public:

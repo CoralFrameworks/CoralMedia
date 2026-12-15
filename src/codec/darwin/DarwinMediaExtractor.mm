@@ -205,7 +205,7 @@ int64_t sampleTimeUs(const CMTime basePts, const CMTime stepDuration,
   return timeUs == Definitions::kTimeUnset ? fallbackUs : timeUs;
 }
 
-} // namespace
+} // namespace anonymous
 
 /**
  * The platform state of the extractor: the asset, the reader, and the tracks with the packets which

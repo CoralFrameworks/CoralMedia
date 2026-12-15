@@ -98,7 +98,7 @@ struct Display final {
   int height = 0;
 };
 
-} // namespace
+} // namespace anonymous
 
 class AVDvbSubParser::Impl final {
 private:

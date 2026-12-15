@@ -45,7 +45,7 @@ constexpr std::array<double, 20> kUpperBoundsMs = {
   3600000.0,
 };
 
-} // namespace
+} // namespace anonymous
 
 std::size_t MediaLatencyHistogram::bucketIndex(const double milliseconds) noexcept {
   for (std::size_t index = 0; index + 1 < kUpperBoundsMs.size(); ++index) {

@@ -33,7 +33,7 @@ MediaTaskResult invalidResult() {
   return MediaTaskResult::failure(MediaTaskError::invalidArgument("empty task handle"), MediaTaskState::kRejected);
 }
 
-} // namespace
+} // namespace anonymous
 
 MediaTaskHandle::MediaTaskHandle(std::shared_ptr<MediaTaskControl> control)
         : mControl(std::move(control)) {}

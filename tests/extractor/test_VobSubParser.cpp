@@ -75,7 +75,7 @@ std::vector<std::vector<uint8_t>> codecPrivate() {
   return {std::vector<uint8_t>(index.begin(), index.end())};
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVVobSubParserTest, ParsesAnSpuPacketIntoABitmap) {
   const auto packet = makeSpu();

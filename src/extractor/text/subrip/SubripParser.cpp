@@ -511,7 +511,7 @@ bool parseTimingLine(const std::string_view line, int64_t& startUs, int64_t& end
   return text::parseSubripTimestamp(endText, endUs) && endUs >= startUs;
 }
 
-} // namespace
+} // namespace anonymous
 
 bool AVSubripParser::parse(const uint8_t* data, const size_t size, const OutputOptions& options,
                            const CueConsumer& output) {

@@ -41,7 +41,7 @@ void addChunk(coral::muxer::mp4::SampleTable& table, const int samples) {
   }
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(SampleTableTest, DerivesDurationsAndCompositionOffsetsFromDecodeOrder) {
   coral::muxer::mp4::SampleTable table(90000);

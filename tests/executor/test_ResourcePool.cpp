@@ -177,5 +177,5 @@ TEST(MediaResourcePoolTest, ShutdownFailsWaiters) {
   EXPECT_EQ(error.code, MediaTaskErrorCode::kRejectedShutdown);
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

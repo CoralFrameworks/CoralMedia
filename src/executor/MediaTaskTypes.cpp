@@ -33,7 +33,7 @@ namespace {
 
 [[nodiscard]] bool tooLong(const std::string& value, const std::size_t limit) noexcept { return value.size() > limit; }
 
-} // namespace
+} // namespace anonymous
 
 bool isTerminal(const MediaTaskState state) noexcept {
   switch (state) {

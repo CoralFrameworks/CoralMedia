@@ -157,7 +157,7 @@ bool readDocument(AVExtractorInput& input, std::vector<uint8_t>& data) {
   return !data.empty();
 }
 
-} // namespace
+} // namespace anonymous
 
 std::string AVSubtitleExtractor::mimeTypeForDocument(const uint8_t* data, const size_t size) {
   if (data == nullptr || size == 0) {

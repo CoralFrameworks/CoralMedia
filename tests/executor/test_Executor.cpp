@@ -606,5 +606,5 @@ TEST(MediaExecutorTest, InvokesTheCompletionCallbackOnce) {
   EXPECT_EQ(lateCalls.load(), 1);
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

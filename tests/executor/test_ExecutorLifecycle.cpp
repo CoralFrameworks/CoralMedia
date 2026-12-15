@@ -147,5 +147,5 @@ TEST(MediaExecutorLifecycleTest, DestructorIsBoundedForACooperativeTask) {
   EXPECT_LT(elapsed, std::chrono::seconds(10));
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

@@ -87,7 +87,7 @@ std::vector<uint8_t> bytes(const std::string& value) {
   return std::vector<uint8_t>(value.begin(), value.end());
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVWebvttParserTest, ParsesACueWithTheDefaultSettings) {
   const auto results = parseWebvtt("WEBVTT\n\n"

@@ -52,8 +52,8 @@ void decryptSecurePacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
   }
   inputBuffer->setCryptoInfo(nullptr);
 }
-} // namespace
 
+} // namespace anonymous
 
 FfmpegAudioDecoder::FfmpegAudioDecoder(int numInputBuffers, int numOutputBuffers, bool outputFloat) noexcept
   : decoder(std::make_unique<SimpleAudioDecoder>(numInputBuffers, numOutputBuffers, outputFloat)) {

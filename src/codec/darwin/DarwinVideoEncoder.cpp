@@ -207,7 +207,7 @@ void applyCodecSpecificData(MediaFormat& format, const VideoCodecType codecType,
   }
 }
 
-} // namespace
+} // namespace anonymous
 
 DarwinVideoEncoder::DarwinVideoEncoder(const VideoCodecType codecType)
   : mCodecType(codecType) {

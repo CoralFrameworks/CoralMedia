@@ -93,7 +93,7 @@ constexpr auto kInfinite = std::chrono::steady_clock::time_point::max();
   return ThreadUtils::Priority::kNormal;
 }
 
-} // namespace
+} // namespace anonymous
 
 class MediaThreadPoolExecutor::Impl final {
   public:

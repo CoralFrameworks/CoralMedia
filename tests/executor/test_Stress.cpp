@@ -154,5 +154,5 @@ TEST(MediaExecutorStressTest, ALongComputeTaskDoesNotDelayTheIoCallback) {
   EXPECT_TRUE(blocker.waitFor(std::chrono::seconds(10)));
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

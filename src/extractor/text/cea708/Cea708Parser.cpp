@@ -466,7 +466,7 @@ private:
   Line current_;
 };
 
-} // namespace
+} // namespace anonymous
 
 class AVCea708Parser::Impl final {
 public:

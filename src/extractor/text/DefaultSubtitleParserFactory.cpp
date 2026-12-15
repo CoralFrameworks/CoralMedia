@@ -111,7 +111,7 @@ ParserKind parserKindForFormat(const MediaFormat& format) {
   return ParserKind::kNone;
 }
 
-} // namespace
+} // namespace anonymous
 
 CueReplacementBehavior cueReplacementBehaviorForMimeType(const std::string& mimeType) {
   // The formats whose samples carry one complete cue set each replace the cues that are shown; the

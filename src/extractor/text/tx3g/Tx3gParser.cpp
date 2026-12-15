@@ -223,7 +223,7 @@ std::string decodeText(const uint8_t* data, const size_t size) {
   return std::string(reinterpret_cast<const char*>(data), size);
 }
 
-} // namespace
+} // namespace anonymous
 
 struct AVTx3gParser::Impl final {
   DefaultStyle defaultStyle;

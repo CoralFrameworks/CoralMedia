@@ -85,7 +85,7 @@ std::shared_ptr<MediaFormat> makeFormat(const std::string& mime) {
   return format;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVMetadataDecoderTest, DecodesAnId3Sample) {
   const auto factory = createDefaultMetadataDecoderFactory();

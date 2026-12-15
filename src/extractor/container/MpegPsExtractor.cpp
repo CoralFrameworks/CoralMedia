@@ -148,7 +148,7 @@ int64_t findLastScr(const uint8_t* data, const size_t size) {
   return Definitions::kTimeUnset;
 }
 
-} // namespace
+} // namespace anonymous
 
 /** The seek map of a program stream: seekable from the start, duration known after the read. */
 class AVMpegPsSeekMap final : public AVSeekMap {

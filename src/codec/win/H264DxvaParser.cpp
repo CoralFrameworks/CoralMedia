@@ -252,7 +252,7 @@ bool parseVui(BitReader& reader, Sps& sps) {
   return true;
 }
 
-} // namespace
+} // namespace anonymous
 
 // --------------------------------------------------------------------------------------------------
 

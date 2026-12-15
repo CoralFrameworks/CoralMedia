@@ -47,7 +47,7 @@ parseSubrip(const std::string& document,
   return results;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVSubripParserTest, ParsesACueWithItsIndexAndTiming) {
   const auto results = parseSubrip("1\n"

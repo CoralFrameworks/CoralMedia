@@ -23,7 +23,7 @@ namespace {
 
 [[nodiscard]] std::string laneName(const MediaTaskLane lane) { return convertToText(lane); }
 
-} // namespace
+} // namespace anonymous
 
 std::string MediaExecutorMetricsSnapshot::toJson() const {
   std::ostringstream out;

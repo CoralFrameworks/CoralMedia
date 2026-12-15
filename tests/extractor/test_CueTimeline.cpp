@@ -63,7 +63,7 @@ std::string textsOf(const AVCueGroup& group) {
   return text;
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(AVCueTimelineTest, ShowsTheCueOfASampleOverTheTimeOfTheSample) {
   AVCueTimeline timeline;

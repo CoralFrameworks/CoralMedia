@@ -33,7 +33,7 @@ std::shared_ptr<MediaFormat> makeFormat(const std::string& mimeType) {
   return MediaFormat::CreateAudioFormat(mimeType, 0, 0);
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(MediaFormatTest, RecognizesTheMimeTypesOfSubtitles) {
   // Every MIME type that `MimeTypes::isText` accepts must be a subtitle, including the ones that do

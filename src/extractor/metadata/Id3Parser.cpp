@@ -332,7 +332,7 @@ void appendFrame(const std::string& frameId, const uint8_t* payload, const size_
     frameId, std::move(description), std::move(language), std::move(text), std::move(body))});
 }
 
-} // namespace
+} // namespace anonymous
 
 bool AVId3Parser::isId3(const uint8_t* data, const size_t size) {
   return data != nullptr && size >= kTagHeaderSize && data[0] == 'I' && data[1] == 'D' && data[2] == '3' &&

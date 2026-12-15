@@ -235,7 +235,7 @@ bool buildCue(const Screen& screen, AVCue& cue) {
   return true;
 }
 
-} // namespace
+} // namespace anonymous
 
 class AVCea608Parser::Impl final {
 public:

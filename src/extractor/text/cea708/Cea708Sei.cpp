@@ -61,7 +61,7 @@ std::vector<uint8_t> unescapeRbsp(const uint8_t* data, const size_t size) {
   return rbsp;
 }
 
-} // namespace
+} // namespace anonymous
 
 std::vector<uint8_t> extractCea708CcDataFromSei(const uint8_t* nal, const size_t size,
     const bool hevc) {

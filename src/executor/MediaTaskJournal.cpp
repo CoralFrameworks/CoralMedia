@@ -271,7 +271,7 @@ template<typename Enum>
   return static_cast<Enum>(value);
 }
 
-} // namespace
+} // namespace anonymous
 
 MediaTaskJournalRecord MediaTaskJournalRecord::fromSpec(const MediaTaskSpec& spec, const MediaTaskState state,
         const uint32_t attempts) {

@@ -37,7 +37,7 @@ int64_t addSaturated(const int64_t lhs, const int64_t rhs) {
   return lhs + rhs;
 }
 
-} // namespace
+} // namespace anonymous
 
 AVCueTimeline::AVCueTimeline(const int64_t retainDurationUs)
   : mRetainDurationUs(retainDurationUs) {

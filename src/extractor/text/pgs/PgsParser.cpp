@@ -104,7 +104,7 @@ struct Palette final {
   std::array<uint32_t, 256> entries{};
 };
 
-} // namespace
+} // namespace anonymous
 
 class AVPgsParser::Impl final {
 public:

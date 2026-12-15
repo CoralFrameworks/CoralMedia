@@ -448,7 +448,7 @@ std::string stripComments(const std::string& block) {
   return text;
 }
 
-} // namespace
+} // namespace anonymous
 
 std::vector<CssStyle> parseCssStyles(const std::string& block) {
   const std::string text = stripComments(block);

@@ -271,7 +271,7 @@ std::vector<uint8_t> avcC() {
     0x68, 0xCE};
 }
 
-} // namespace
+} // namespace anonymous
 
 TEST(ContainerSubtitleTest, DeliversTheTx3gTrackOfAnMp4) {
   const std::vector<std::vector<uint8_t>> payloads = {tx3gSample("Hello"), tx3gSample("Second")};

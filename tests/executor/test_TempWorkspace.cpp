@@ -151,5 +151,5 @@ TEST(MediaTempWorkspaceTest, DryRunMeasuresWithoutDeleting) {
   EXPECT_TRUE(std::filesystem::exists(oldDirectory));
 }
 
-} // namespace
+} // namespace anonymous
 } // namespace coral::test

@@ -80,7 +80,7 @@ bool parseVttCueBox(const uint8_t* payload, const size_t size, AVCue& cue) {
   return true;
 }
 
-} // namespace
+} // namespace anonymous
 
 bool AVMp4WebvttParser::parse(const uint8_t* data, const size_t size,
                               const OutputOptions& options, const CueConsumer& output) {

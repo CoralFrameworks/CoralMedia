@@ -292,7 +292,7 @@ namespace {
 
 constexpr std::size_t kReadBufferSize = 8192;
 
-} // namespace
+} // namespace anonymous
 
 bool MediaProcessOptions::validate(std::string* reason) const {
   const auto fail = [reason](std::string message) {

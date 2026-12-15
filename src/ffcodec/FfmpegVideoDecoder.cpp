@@ -52,7 +52,8 @@ void decryptInputPacket(const std::shared_ptr<AVPacketBuffer>& inputBuffer,
   }
   inputBuffer->setCryptoInfo(nullptr);
 }
-} // namespace
+
+} // namespace anonymous
 
 
 FfmpegVideoDecoder::FfmpegVideoDecoder(const bool preferHardware) {

@@ -122,7 +122,7 @@ constexpr uint32_t kMaxWorkspaceEntries = 8192;
   return std::string(buffer);
 }
 
-} // namespace
+} // namespace anonymous
 
 MediaPathPolicy::MediaPathPolicy(std::vector<std::filesystem::path> allowedRoots) {
   for (std::filesystem::path& root: allowedRoots) {

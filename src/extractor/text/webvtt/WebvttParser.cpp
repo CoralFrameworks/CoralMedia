@@ -161,7 +161,7 @@ void skipBlock(text::Reader& reader) {
   }
 }
 
-} // namespace
+} // namespace anonymous
 
 bool AVWebvttParser::parse(const uint8_t* data, const size_t size, const OutputOptions& options,
                            const CueConsumer& output) {
