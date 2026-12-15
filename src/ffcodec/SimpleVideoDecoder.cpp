@@ -26,6 +26,8 @@
 #include <libavutil/hwcontext.h>
 
 #include <cctype>
+#include <cstddef>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -95,6 +97,50 @@ AVPixelFormat selectHardwareFormat(AVCodecContext* context, const AVPixelFormat*
   return formats[0];
 }
 
+/**
+ * The format the decoder hands to the reader for @p format.
+ *
+ * HDR video keeps its ten-bit samples: the decoder lets FFmpeg choose the source's native decoded
+ * format and the decode path repacks it as P010 for the compositor. A format that already declares
+ * P010 keeps that format for the same reason.
+ */
+PixelFormat outputPixelFormatFor(const MediaFormat& format) {
+  const PixelFormat input = format.getPixelFormat();
+  if (input != PixelFormat::kFormatI420 && input != PixelFormat::kFormatNV12 &&
+      input != PixelFormat::kFormatP010) {
+    return input;
+  }
+  const auto color = format.getColorInfo();
+  const bool hdr = color.colorTransfer == ColorInfo::TransferType::kTransferST2084 ||
+                   color.colorTransfer == ColorInfo::TransferType::kTransferHLG;
+  if (input == PixelFormat::kFormatP010 || hdr) {
+    return PixelFormat::kFormatP010;
+  }
+  return input;
+}
+
+/** Copies a P010 system-memory frame to a decoder output buffer. */
+void copyP010Frame(const AVFrame* source, P010PixelBuffer* target) {
+  if (source == nullptr || target == nullptr || source->data[0] == nullptr ||
+      source->data[1] == nullptr) {
+    return;
+  }
+  const int rowBytes = target->width() * 2;
+  auto* y = target->mutableDataY();
+  for (int row = 0; row < target->height(); ++row) {
+    std::memcpy(y, source->data[0] + static_cast<ptrdiff_t>(row) * source->linesize[0],
+      static_cast<size_t>(rowBytes));
+    y += target->strideY();
+  }
+  const int chromaRowBytes = target->chromaWidth() * 4;
+  auto* uv = target->mutableDataUV();
+  for (int row = 0; row < target->chromaHeight(); ++row) {
+    std::memcpy(uv, source->data[1] + static_cast<ptrdiff_t>(row) * source->linesize[1],
+      static_cast<size_t>(chromaRowBytes));
+    uv += target->strideUV();
+  }
+}
+
 } // namespace anonymous
 
 SimpleVideoDecoder::SimpleVideoDecoder(const bool preferHardware)
@@ -108,9 +154,17 @@ SimpleVideoDecoder::SimpleVideoDecoder(const bool preferHardware)
 
 void SimpleVideoDecoder::configure(const std::shared_ptr<MediaFormat> &format) {
   mInputFormat = format;
+  // The cached converter's target depends on the output format, so a reconfigure has to rebuild it.
+  pSwsContext.reset();
+  mSwsSourceFormat = -1;
+  mSwsSourceWidth = 0;
+  mSwsSourceHeight = 0;
   initDecoder(format);
   SimpleDecoder::configure(format);
   mOutputFormat = format->buildUpon();
+  if (outputPixelFormatFor(*format) == PixelFormat::kFormatP010) {
+    mOutputFormat->setPixelFormat(PixelFormat::kFormatP010);
+  }
 }
 
 void SimpleVideoDecoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> decodedBuffer) {
@@ -122,6 +176,12 @@ std::shared_ptr<AVPacketBuffer> SimpleVideoDecoder::createInputBuffer() {
 }
 
 std::shared_ptr<AVPixelBuffer> SimpleVideoDecoder::createOutputBuffer() {
+  if (outputPixelFormatFor(*mInputFormat) == PixelFormat::kFormatP010) {
+    auto buffer = std::make_shared<P010PixelBuffer>(
+      this, mInputFormat->getWidth(), mInputFormat->getHeight());
+    buffer->setColorInfo(mInputFormat->getColorInfo());
+    return buffer;
+  }
   if (mInputFormat->getPixelFormat() == PixelFormat::kFormatNV12) {
     return std::make_shared<NV12PixelBuffer>(this, mInputFormat->getWidth(), mInputFormat->getHeight());
   } else {
@@ -297,10 +357,19 @@ void SimpleVideoDecoder::initDecoder(const std::shared_ptr<MediaFormat> &format)
       codecContext->pix_fmt = AV_PIX_FMT_RGBA;
       break;
     }
+    case PixelFormat::kFormatP010: {
+      codecContext->pix_fmt = AV_PIX_FMT_P010LE;
+      break;
+    }
     default: {
       codecContext->pix_fmt = AV_PIX_FMT_YUV420P;
       break;
     }
+  }
+  if (outputPixelFormatFor(*format) == PixelFormat::kFormatP010) {
+    // Let FFmpeg decide the decoder's native precision (ten-bit planar, P010, or an eight-bit
+    // stream upconverted by the decode path) instead of forcing a format the codec may not emit.
+    codecContext->pix_fmt = AV_PIX_FMT_NONE;
   }
 
   // handle extra data
@@ -592,61 +661,75 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
         outputBuffer->height());
     }
   }
-  if (mCacheFrame->format == AV_PIX_FMT_NV12) {
-    if (frameType == PixelFormat::kFormatNV12) {
-      auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
-      if (mCacheFrame->linesize[0] == buffer->strideY()) {
-        std::memcpy(buffer->mutableDataY(), mCacheFrame->data[0],
-            mCacheFrame->height * buffer->strideY());
-      } else {
-        uint8_t *dst = buffer->mutableDataY();
-        uint8_t *src = mCacheFrame->data[0];
-        for (int j = 0; j < mCacheFrame->height; j++) {
-          memcpy(dst, src, mCacheFrame->width);
-          src += mCacheFrame->linesize[0];
-          dst += buffer->strideY();
-        }
+  if (mCacheFrame->format == AV_PIX_FMT_P010LE && frameType == PixelFormat::kFormatP010) {
+    copyP010Frame(mCacheFrame.get(), static_cast<P010PixelBuffer*>(outputBuffer.get()));
+  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P10LE &&
+             frameType == PixelFormat::kFormatP010) {
+    auto buffer = static_cast<P010PixelBuffer*>(outputBuffer.get());
+    libyuv::I010ToP010(
+      reinterpret_cast<const uint16_t*>(mCacheFrame->data[0]), mCacheFrame->linesize[0] / 2,
+      reinterpret_cast<const uint16_t*>(mCacheFrame->data[1]), mCacheFrame->linesize[1] / 2,
+      reinterpret_cast<const uint16_t*>(mCacheFrame->data[2]), mCacheFrame->linesize[2] / 2,
+      reinterpret_cast<uint16_t*>(buffer->mutableDataY()), buffer->strideY() / 2,
+      reinterpret_cast<uint16_t*>(buffer->mutableDataUV()), buffer->strideUV() / 2,
+      buffer->width(), buffer->height());
+  } else if (mCacheFrame->format == AV_PIX_FMT_NV12 &&
+             frameType == PixelFormat::kFormatNV12) {
+    auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
+    if (mCacheFrame->linesize[0] == buffer->strideY()) {
+      std::memcpy(buffer->mutableDataY(), mCacheFrame->data[0],
+          mCacheFrame->height * buffer->strideY());
+    } else {
+      uint8_t *dst = buffer->mutableDataY();
+      uint8_t *src = mCacheFrame->data[0];
+      for (int j = 0; j < mCacheFrame->height; j++) {
+        memcpy(dst, src, mCacheFrame->width);
+        src += mCacheFrame->linesize[0];
+        dst += buffer->strideY();
       }
-    } else {
-      auto buffer = (I420PixelBuffer *)(outputBuffer.get());
-      libyuv::NV12ToI420(mCacheFrame->data[0], mCacheFrame->linesize[0],
-          mCacheFrame->data[1], mCacheFrame->linesize[1],
-          buffer->mutableDataY(), buffer->strideY(),
-          buffer->mutableDataU(), buffer->strideU(),
-          buffer->mutableDataV(), buffer->strideV(),
-          buffer->width(), buffer->height());
     }
-  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P) {
-    if (frameType == PixelFormat::kFormatNV12) {
-      auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
-      libyuv::I420ToNV12(mCacheFrame->data[0], mCacheFrame->linesize[0],
-          mCacheFrame->data[1], mCacheFrame->linesize[1],
-          mCacheFrame->data[2], mCacheFrame->linesize[2],
-          buffer->mutableDataY(), buffer->strideY(),
-          buffer->mutableDataUV(), buffer->strideUV(),
-          buffer->width(), buffer->height());
-    } else {
-      auto buffer = (I420PixelBuffer *)(outputBuffer.get());
-      libyuv::I420Copy(mCacheFrame->data[0], mCacheFrame->linesize[0],
-          mCacheFrame->data[1], mCacheFrame->linesize[1],
-          mCacheFrame->data[2], mCacheFrame->linesize[2],
-          buffer->mutableDataY(), buffer->strideY(),
-          buffer->mutableDataU(), buffer->strideU(),
-          buffer->mutableDataV(), buffer->strideV(),
-          buffer->width(), buffer->height());
-    }
+  } else if (mCacheFrame->format == AV_PIX_FMT_NV12 &&
+             frameType == PixelFormat::kFormatI420) {
+    auto buffer = (I420PixelBuffer *)(outputBuffer.get());
+    libyuv::NV12ToI420(mCacheFrame->data[0], mCacheFrame->linesize[0],
+        mCacheFrame->data[1], mCacheFrame->linesize[1],
+        buffer->mutableDataY(), buffer->strideY(),
+        buffer->mutableDataU(), buffer->strideU(),
+        buffer->mutableDataV(), buffer->strideV(),
+        buffer->width(), buffer->height());
+  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P &&
+             frameType == PixelFormat::kFormatNV12) {
+    auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
+    libyuv::I420ToNV12(mCacheFrame->data[0], mCacheFrame->linesize[0],
+        mCacheFrame->data[1], mCacheFrame->linesize[1],
+        mCacheFrame->data[2], mCacheFrame->linesize[2],
+        buffer->mutableDataY(), buffer->strideY(),
+        buffer->mutableDataUV(), buffer->strideUV(),
+        buffer->width(), buffer->height());
+  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P &&
+             frameType == PixelFormat::kFormatI420) {
+    auto buffer = (I420PixelBuffer *)(outputBuffer.get());
+    libyuv::I420Copy(mCacheFrame->data[0], mCacheFrame->linesize[0],
+        mCacheFrame->data[1], mCacheFrame->linesize[1],
+        mCacheFrame->data[2], mCacheFrame->linesize[2],
+        buffer->mutableDataY(), buffer->strideY(),
+        buffer->mutableDataU(), buffer->strideU(),
+        buffer->mutableDataV(), buffer->strideV(),
+        buffer->width(), buffer->height());
   } else {
+    const bool targetP010 = frameType == PixelFormat::kFormatP010;
+    const AVPixelFormat targetFormat = targetP010 ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P;
     auto cacheFrame = av_frame_alloc();
     cacheFrame->width = outputBuffer->width();
     cacheFrame->height = outputBuffer->height();
-    cacheFrame->format = AV_PIX_FMT_YUV420P;
+    cacheFrame->format = targetFormat;
     av_image_alloc(cacheFrame->data, cacheFrame->linesize, cacheFrame->width,
-        cacheFrame->height, AV_PIX_FMT_YUV420P, 1);
+        cacheFrame->height, targetFormat, 1);
     if (pSwsContext == nullptr || mSwsSourceFormat != mCacheFrame->format ||
         mSwsSourceWidth != mCacheFrame->width || mSwsSourceHeight != mCacheFrame->height) {
       pSwsContext.reset(sws_getContext(mCacheFrame->width, mCacheFrame->height,
           (AVPixelFormat)mCacheFrame->format, cacheFrame->width, cacheFrame->height,
-          AV_PIX_FMT_YUV420P, SWS_BICUBIC, nullptr, nullptr, nullptr));
+          targetFormat, SWS_BICUBIC, nullptr, nullptr, nullptr));
       mSwsSourceFormat = mCacheFrame->format;
       mSwsSourceWidth = mCacheFrame->width;
       mSwsSourceHeight = mCacheFrame->height;
@@ -660,7 +743,9 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
     }
     sws_scale(pSwsContext.get(), mCacheFrame->data, mCacheFrame->linesize, 0,
         cacheFrame->height, cacheFrame->data, cacheFrame->linesize);
-    if (frameType == PixelFormat::kFormatNV12) {
+    if (targetP010) {
+      copyP010Frame(cacheFrame, static_cast<P010PixelBuffer*>(outputBuffer.get()));
+    } else if (frameType == PixelFormat::kFormatNV12) {
       auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
       libyuv::I420ToNV12(cacheFrame->data[0], cacheFrame->linesize[0],
           cacheFrame->data[1], cacheFrame->linesize[1],
