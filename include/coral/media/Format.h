@@ -23,12 +23,26 @@
 #include <coral/media/Types.h>
 
 #include <cstdint>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace coral {
+
+/**
+ * The clean aperture of a video track, in encoded pixels.
+ *
+ * The clean aperture is the part of a coded frame that is free of edge artifacts. Its offsets are
+ * relative to the center of the encoded frame.
+ */
+struct CleanAperture {
+  double width = 0.0;
+  double height = 0.0;
+  double horizontalOffset = 0.0;
+  double verticalOffset = 0.0;
+};
 
 /**
  * Encapsulates the information describing the format of media data, be it audio or video,
@@ -309,6 +323,24 @@ public:
 
   void setColorInfo(const ColorInfo& colorInfo) { mColorInfo = colorInfo; }
 
+  /** Whether the video format declares a clean aperture. */
+  [[nodiscard]] bool hasCleanAperture() const { return mHasCleanAperture; }
+
+  /** The clean aperture of the video, or default zero values when none was declared. */
+  [[nodiscard]] const CleanAperture& getCleanAperture() const { return mCleanAperture; }
+
+  void setCleanAperture(const CleanAperture& aperture) {
+    mCleanAperture = aperture;
+    mHasCleanAperture = true;
+  }
+
+  /** The pixel aspect ratio of the video, or 1.0 when unknown or square. */
+  [[nodiscard]] double getPixelAspectRatio() const { return mPixelAspectRatio; }
+
+  void setPixelAspectRatio(const double ratio) {
+    mPixelAspectRatio = std::isfinite(ratio) && ratio > 0.0 ? ratio : 1.0;
+  }
+
   [[nodiscard]] int getBitrate() const { return mBitrate; }
 
   [[nodiscard]] int getMaxInputSize() const { return mMaxInputSize; }
@@ -585,6 +617,13 @@ private:
 
   /** The HDR/color information of the video. */
   ColorInfo mColorInfo;
+
+  /** The clean aperture of the video and whether the container declared one. */
+  CleanAperture mCleanAperture;
+  bool mHasCleanAperture = false;
+
+  /** The pixel aspect ratio of the video; 1.0 for square pixels. */
+  double mPixelAspectRatio = 1.0;
 
   /**
    * The video codec type.

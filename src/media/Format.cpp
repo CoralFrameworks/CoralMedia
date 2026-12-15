@@ -163,6 +163,9 @@ std::shared_ptr<MediaFormat> MediaFormat::buildUpon() const {
   format->mPreferredVolume = mPreferredVolume;
   format->mRotationDegrees = mRotationDegrees;
   format->mColorInfo = mColorInfo;
+  format->mCleanAperture = mCleanAperture;
+  format->mHasCleanAperture = mHasCleanAperture;
+  format->mPixelAspectRatio = mPixelAspectRatio;
   format->mVideoCodecType = mVideoCodecType;
   format->mPixelFormat = mPixelFormat;
   format->mProcessFormat = mProcessFormat;

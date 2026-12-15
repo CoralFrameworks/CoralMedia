@@ -174,6 +174,8 @@ constexpr uint32_t kCcdp = 0x63636470; // "ccdp"
 constexpr uint32_t kClcp = 0x636C6370; // "clcp"
 constexpr uint32_t kD263 = 0x64323633; // "d263"
 constexpr uint32_t kColr = 0x636F6C72; // "colr"
+constexpr uint32_t kClap = 0x636C6170; // "clap"
+constexpr uint32_t kPasp = 0x70617370; // "pasp"
 constexpr uint32_t kMdcv = 0x6D646376; // "mdcv"
 constexpr uint32_t kClli = 0x636C6C69; // "clli"
 constexpr uint32_t kDvcC = 0x64766343; // "dvcC"
@@ -1880,6 +1882,14 @@ void AVMp4Extractor::parseVideoSampleEntryChildren(AVDataBuffer& data, const uin
         parseColr(data, box.payloadOffset, box.payloadSize, description);
         break;
       }
+      case kClap: {
+        parseClap(data, box.payloadOffset, box.payloadSize, description);
+        break;
+      }
+      case kPasp: {
+        parsePasp(data, box.payloadOffset, box.payloadSize, description);
+        break;
+      }
       case kMdcv: {
         parseMdcv(data, box.payloadOffset, box.payloadSize, description);
         break;
@@ -2166,6 +2176,42 @@ void AVMp4Extractor::parseColr(AVDataBuffer& data, const uint64_t offset, const 
     ColorInfo::isoTransferCharacteristicsToColorTransfer(transfer);
   description.colorInfo.colorRange =
     fullRange ? ColorInfo::RangeType::kRangeFull : ColorInfo::RangeType::kRangeLimited;
+}
+
+void AVMp4Extractor::parseClap(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
+  SampleDescription& description) {
+  if (size < 32) {
+    return;
+  }
+  const auto rational = [&data, offset](const size_t index, const bool isSigned) {
+    const double numerator = isSigned
+      ? static_cast<double>(loadInt32(data, offset + index * 8))
+      : static_cast<double>(loadUInt32(data, offset + index * 8));
+    const double denominator = static_cast<double>(loadUInt32(data, offset + index * 8 + 4));
+    return denominator > 0.0 ? numerator / denominator : 0.0;
+  };
+  const double width = rational(0, false);
+  const double height = rational(1, false);
+  if (width <= 0.0 || height <= 0.0) {
+    return;
+  }
+  description.hasCleanAperture = true;
+  description.cleanApertureWidth = width;
+  description.cleanApertureHeight = height;
+  description.cleanApertureHorizontalOffset = rational(2, true);
+  description.cleanApertureVerticalOffset = rational(3, true);
+}
+
+void AVMp4Extractor::parsePasp(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
+  SampleDescription& description) {
+  if (size < 8) {
+    return;
+  }
+  const uint32_t horizontal = loadUInt32(data, offset);
+  const uint32_t vertical = loadUInt32(data, offset + 4);
+  if (horizontal > 0 && vertical > 0) {
+    description.pixelAspectRatio = static_cast<double>(horizontal) / static_cast<double>(vertical);
+  }
 }
 
 void AVMp4Extractor::parseMdcv(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
@@ -3425,6 +3471,16 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
        description.colorInfo.colorRange != ColorInfo::RangeType::kRangeUnknown ||
        !description.colorInfo.hdrStaticInfo.empty())) {
     format->setColorInfo(description.colorInfo);
+  }
+  if (description.video) {
+    if (description.hasCleanAperture) {
+      format->setCleanAperture(CleanAperture{ description.cleanApertureWidth,
+        description.cleanApertureHeight, description.cleanApertureHorizontalOffset,
+        description.cleanApertureVerticalOffset });
+    }
+    if (description.pixelAspectRatio != 1.0) {
+      format->setPixelAspectRatio(description.pixelAspectRatio);
+    }
   }
   for (size_t i = 0; i < description.codecSpecificData.size(); ++i) {
     format->setCodecSpecificData(static_cast<int>(i), description.codecSpecificData[i]);

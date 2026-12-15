@@ -267,6 +267,14 @@ private:
     int encoderPadding = 0;
     /** The color/HDR information of a video sample entry. */
     ColorInfo colorInfo;
+    /** Whether the video sample entry declared a clean aperture (`clap`). */
+    bool hasCleanAperture = false;
+    double cleanApertureWidth = 0.0;
+    double cleanApertureHeight = 0.0;
+    double cleanApertureHorizontalOffset = 0.0;
+    double cleanApertureVerticalOffset = 0.0;
+    /** The pixel aspect ratio declared by `pasp`; 1.0 when none was declared. */
+    double pixelAspectRatio = 1.0;
     /** The Dolby Vision profile, or 0 when the entry is not Dolby Vision. */
     int dolbyVisionProfile = 0;
     /** The Dolby Vision level. */
@@ -617,6 +625,14 @@ private:
 
   /** Parses a `colr` box and fills the color space, range and transfer of the description. */
   static void parseColr(AVDataBuffer& data, uint64_t offset, uint64_t size,
+                        SampleDescription& description);
+
+  /** Parses a `clap` box and fills the clean aperture of the description. */
+  static void parseClap(AVDataBuffer& data, uint64_t offset, uint64_t size,
+                        SampleDescription& description);
+
+  /** Parses a `pasp` box and fills the pixel aspect ratio of the description. */
+  static void parsePasp(AVDataBuffer& data, uint64_t offset, uint64_t size,
                         SampleDescription& description);
 
   /** Parses an `mdcv` box and fills the mastering display part of the HDR static info. */
