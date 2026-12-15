@@ -1803,6 +1803,21 @@ std::shared_ptr<MediaFormat> AVMatroskaExtractor::buildFormat(const Track& track
     if (track.video.rotationDegrees != 0) {
       format->setRotation(track.video.rotationDegrees);
     }
+    // DisplayWidth/DisplayHeight express the intended display shape in pixels by default. Derive
+    // the single pixel aspect ratio that makes the frame square-pixel at that shape.
+    if (track.video.displayUnit <= 0 && track.video.pixelWidth > 0 &&
+        track.video.pixelHeight > 0 && track.video.displayWidth > 0) {
+      double pixelAspectRatio = static_cast<double>(track.video.displayWidth) /
+                                static_cast<double>(track.video.pixelWidth);
+      if (track.video.displayHeight > 0) {
+        pixelAspectRatio =
+          (static_cast<double>(track.video.displayWidth) / track.video.displayHeight) /
+          (static_cast<double>(track.video.pixelWidth) / track.video.pixelHeight);
+      }
+      if (std::isfinite(pixelAspectRatio) && pixelAspectRatio > 0.0) {
+        format->setPixelAspectRatio(pixelAspectRatio);
+      }
+    }
     const int64_t timecodeScale = timecodeScale_ > 0 ? timecodeScale_ : kDefaultTimecodeScale;
     const auto naturalTimeScale = kNanosPerSecond / timecodeScale;
     if (naturalTimeScale > 0 &&
