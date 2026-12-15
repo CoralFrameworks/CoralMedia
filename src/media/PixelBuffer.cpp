@@ -83,4 +83,22 @@ NV12PixelBuffer::~NV12PixelBuffer() {
   owner = nullptr;
 }
 
+P010PixelBuffer::P010PixelBuffer(Owner<AVPixelBuffer>* owner,
+    int width,
+    int height,
+    int strideY,
+    int strideUV) noexcept
+    : owner(owner),
+      mWidth(width),
+      mHeight(height),
+      mStrideY(strideY),
+      mStrideUV(strideUV),
+      mSize(P010DataSize(height, strideY, strideUV)) {
+  mData = std::make_unique<uint8_t[]>(mSize);
+}
+
+P010PixelBuffer::~P010PixelBuffer() {
+  owner = nullptr;
+}
+
 } // namespace coral

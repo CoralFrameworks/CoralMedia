@@ -30,6 +30,7 @@ class BgraPixelBuffer;
 class RgbaPixelBuffer;
 class I420PixelBuffer;
 class NV12PixelBuffer;
+class P010PixelBuffer;
 class PixelBuffer;
 class SurfaceFrameSource;
 
@@ -127,6 +128,8 @@ public:
   virtual std::shared_ptr<PixelBuffer> asPixelBufferHandle() { return nullptr; }
 
   virtual std::shared_ptr<NV12PixelBuffer> asNV12PixelBuffer() { return nullptr; }
+
+  virtual std::shared_ptr<P010PixelBuffer> asP010PixelBuffer() { return nullptr; }
 
 #if defined(ANDROID) || defined(__ANDROID__)
   virtual std::shared_ptr<MediaCodecBuffer> asMediaCodecBuffer() { return nullptr; }
@@ -402,6 +405,95 @@ private:
 
   static int NV12DataSize(const int height, const int stride_y, const int stride_uv) {
     return stride_y * height + stride_uv * ((height + 1) / 2);
+  }
+};
+
+/**
+ * The video frame buffer with pixel format p010.
+ *
+ * The luma plane holds one 16-bit word per pixel and the chroma plane interleaves U and V
+ * 16-bit words, each storing a 10-bit code in its high bits. Strides are in bytes.
+ */
+class P010PixelBuffer final : public AVPixelBuffer,
+                              public std::enable_shared_from_this<P010PixelBuffer> {
+private:
+  Owner<AVPixelBuffer>* owner;
+  const int mWidth;
+  const int mHeight;
+  const int mStrideY;
+  const int mStrideUV;
+  const int mSize;
+  std::unique_ptr<uint8_t[]> mData;
+
+public:
+  explicit P010PixelBuffer(const int width, const int height) noexcept
+    : P010PixelBuffer(width, height, width * 2, ((width + 1) / 2) * 4) {
+  }
+
+  explicit P010PixelBuffer(Owner<AVPixelBuffer>* owner, const int width, const int height) noexcept
+    : P010PixelBuffer(owner, width, height, width * 2, ((width + 1) / 2) * 4) {
+  }
+
+  explicit P010PixelBuffer(const int width,
+    const int height,
+    const int strideY,
+    const int strideUV) noexcept
+    : P010PixelBuffer(nullptr, width, height, strideY, strideUV) {
+  }
+
+  explicit P010PixelBuffer(Owner<AVPixelBuffer>* owner,
+    int width,
+    int height,
+    int strideY,
+    int strideUV) noexcept;
+
+  ~P010PixelBuffer() override;
+
+  [[nodiscard]] PixelFormat getFormat() const override {
+    return PixelFormat::kFormatP010;
+  }
+
+  int chromaWidth() const { return (width() + 1) / 2; }
+
+  int chromaHeight() const { return (height() + 1) / 2; }
+
+  [[nodiscard]] int width() const override { return mWidth; }
+
+  [[nodiscard]] int height() const override { return mHeight; }
+
+  [[nodiscard]] size_t size() const { return static_cast<size_t>(mSize); }
+
+  [[nodiscard]] const uint8_t* getData() const { return mData.get(); }
+
+  [[nodiscard]] int strideY() const { return mStrideY; }
+
+  [[nodiscard]] int strideUV() const { return mStrideUV; }
+
+  [[nodiscard]] const uint8_t* dataY() const { return mData.get(); }
+
+  [[nodiscard]] const uint8_t* dataUV() const { return mData.get() + mStrideY * mHeight; }
+
+  uint8_t* mutableDataY() const noexcept { return const_cast<uint8_t*>(dataY()); }
+
+  uint8_t* mutableDataUV() const noexcept { return const_cast<uint8_t*>(dataUV()); }
+
+  void release() override {
+    if (owner) {
+      owner->recycleBuffer(shared_from_this());
+    }
+  }
+
+  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
+    return shared_from_this();
+  }
+
+  std::shared_ptr<P010PixelBuffer> asP010PixelBuffer() override {
+    return shared_from_this();
+  }
+
+private:
+  static int P010DataSize(const int height, const int strideY, const int strideUV) {
+    return strideY * height + strideUV * ((height + 1) / 2);
   }
 };
 

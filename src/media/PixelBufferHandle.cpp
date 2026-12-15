@@ -77,6 +77,14 @@ public:
       *planeCount = 2;
       return true;
     }
+    if (const auto p010 = mBuffer->asP010PixelBuffer(); p010 != nullptr) {
+      planes[0] = { writable ? p010->mutableDataY() : const_cast<uint8_t*>(p010->dataY()),
+        p010->strideY(), p010->width(), p010->height() };
+      planes[1] = { writable ? p010->mutableDataUV() : const_cast<uint8_t*>(p010->dataUV()),
+        p010->strideUV(), (p010->width() + 1) / 2, (p010->height() + 1) / 2 };
+      *planeCount = 2;
+      return true;
+    }
     return false;
   }
 
