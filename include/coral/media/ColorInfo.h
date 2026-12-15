@@ -22,6 +22,24 @@
 
 namespace coral {
 /**
+ * Per-frame HDR10+ (SMPTE ST 2094-40) metadata carried by a video frame.
+ *
+ * The three values are the ones the effect tone mapper consumes: the targeted display's maximum
+ * luminance in cd/m^2, the average of the linearized maxRGB values (0..~1.31 in ST 2094-40's
+ * 100000-denominator units) and the fraction of bright pixels (0..~1.02). An empty struct means the
+ * frame has no HDR10+ metadata; a zero targeted luminance is the invalid marker.
+ */
+struct Hdr10PlusMetadata {
+  float targetedDisplayMaximumLuminance = 0.0f;
+  float averageMaxRgb = 0.0f;
+  float fractionBrightPixels = 0.0f;
+
+  [[nodiscard]] bool isEmpty() const noexcept {
+    return !(targetedDisplayMaximumLuminance > 0.0f);
+  }
+};
+
+/**
  * Describes pixel and encoding. ImageInfo can be created from ColorInfo by
  * providing dimensions.
  * It encodes how pixel bits describe alpha, transparency; color components red, blue,
@@ -79,6 +97,9 @@ struct ColorInfo {
    * HdrStaticInfo as defined in CTA-861.3, or empty if none specified.
    */
   std::vector<uint8_t> hdrStaticInfo;
+
+  /** Per-frame HDR10+ dynamic metadata; empty when the frame carries none. */
+  Hdr10PlusMetadata hdr10Plus;
 
   ColorInfo()
     : colorSpace(SpaceType::kSpaceUnknown),
