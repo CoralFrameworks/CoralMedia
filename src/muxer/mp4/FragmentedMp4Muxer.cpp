@@ -310,10 +310,14 @@ bool FragmentedMp4Muxer::writeEmptyTrack(BoxWriter& writer, const Track& track) 
   const int width = audio || text ? 0 : track.format->getWidth();
   const int height = audio || text ? 0 : track.format->getHeight();
   const int rotation = mMetadata.orientation(track.format->getRotation());
+  const auto* transformMatrix = track.format->hasTransformMatrix()
+                                  ? &track.format->getTransformMatrix()
+                                  : nullptr;
 
   const size_t trak = writer.beginBox("trak");
   writeTkhd(writer, track.id, 0, mOptions.movieTimescale, mMetadata.creationTime(), mMetadata.modificationTime(),
-          rotation, track.options.alternateGroup, track.options.enabled, audio, width, height);
+          rotation, track.options.alternateGroup, track.options.enabled, audio, width, height,
+          transformMatrix);
 
   if (track.options.auxiliary) {
     int referencedTrackId = -1;
@@ -390,6 +394,11 @@ bool FragmentedMp4Muxer::writeEmptyTrack(BoxWriter& writer, const Track& track) 
   writer.endBox(stbl);
   writer.endBox(minf);
   writer.endBox(mdia);
+  {
+    Mp4Metadata trackMetadata;
+    trackMetadata.add(track.format != nullptr ? track.format->getMetadata() : nullptr);
+    trackMetadata.writeUdta(writer);
+  }
   writer.endBox(trak);
   return true;
 }

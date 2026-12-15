@@ -292,8 +292,26 @@ AVDefaultDataSource::~AVDefaultDataSource() { close(); }
 
 bool AVDefaultDataSource::open(const std::string& uri) {
   close();
+  cancelled_.store(false, std::memory_order_release);
   const std::string scheme = schemeOf(uri);
   std::shared_ptr<AVDataSource> delegate;
+  const auto openDelegate = [this](const std::shared_ptr<AVDataSource>& source,
+                                   const std::string& target) {
+    {
+      const std::lock_guard<std::mutex> lock(delegateMutex_);
+      activeDelegate_ = source;
+    }
+    if (source != nullptr && source->open(target)) {
+      return true;
+    }
+    {
+      const std::lock_guard<std::mutex> lock(delegateMutex_);
+      if (activeDelegate_ == source) {
+        activeDelegate_.reset();
+      }
+    }
+    return false;
+  };
   if (scheme == "http" || scheme == "https") {
     // The data source of an http uri is the one of the platform, which the factory of the module
     // creates: the module holds the interface, and the platform holds the implementation.
@@ -305,33 +323,33 @@ bool AVDefaultDataSource::open(const std::string& uri) {
     if (httpDataSource == nullptr) {
       return false;
     }
-    if (!httpDataSource->open(uri)) {
-      lastHttpResponseCode_ = httpDataSource->getResponseCode();
+    delegate = httpDataSource;
+    if (!openDelegate(delegate, uri)) {
+      lastHttpResponseCode_ = delegate->getResponseCode();
       MINILOG_ERROR("default data source: the http data source could not open {} (HTTP {})", uri,
         lastHttpResponseCode_);
       return false;
     }
     lastHttpResponseCode_ = 0;
-    delegate = std::move(httpDataSource);
   }
 #if defined(__ANDROID__)
   else if (scheme == "asset") {
     // The asset of the APK the application was installed from, e.g. "asset:///video/a.mp4".
     delegate = std::make_shared<AVAssetDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   } else if (scheme == "content") {
     // The media of a content provider, e.g. the one a picker returned: read through the descriptor of
     // the provider rather than copied into the cache of the application.
     delegate = std::make_shared<AVContentDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   } else if (scheme == "rawresource" || scheme == "android.resource") {
     // The raw resource of the APK, e.g. "android.resource://com.example/raw/a".
     delegate = std::make_shared<AVRawResourceDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   } else if ((scheme.empty() || scheme == "file") &&
@@ -339,7 +357,7 @@ bool AVDefaultDataSource::open(const std::string& uri) {
     // An asset named through the uri of a file, which is what an application that stores its media
     // under "assets/" commonly writes.
     delegate = std::make_shared<AVAssetDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   }
@@ -350,14 +368,14 @@ bool AVDefaultDataSource::open(const std::string& uri) {
     // scheme of Android is accepted by the same data source, so a media that is named once plays on
     // both platforms.
     delegate = std::make_shared<AVBundleDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   } else if ((scheme.empty() || scheme == "file") &&
              filePathOf(uri).rfind("/android_asset/", 0) == 0) {
     // The Android spelling of a bundled media, e.g. "file:///android_asset/video/a.mp4".
     delegate = std::make_shared<AVBundleDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   } else {
@@ -365,7 +383,7 @@ bool AVDefaultDataSource::open(const std::string& uri) {
     // of a file uri. The data source of the platform resolves a percent-encoded file uri, the
     // security scope of a url the system picker returned, and a relative path of the bundle.
     delegate = std::make_shared<AVDarwinFileDataSource>();
-    if (!delegate->open(uri)) {
+    if (!openDelegate(delegate, uri)) {
       return false;
     }
   }
@@ -375,38 +393,77 @@ bool AVDefaultDataSource::open(const std::string& uri) {
     // file uri: an unknown scheme is not a reason to refuse to read the media of a path that happens to
     // contain a colon.
     delegate = std::make_shared<AVFileDataSource>();
-    if (!delegate->open(filePathOf(uri))) {
+    if (!openDelegate(delegate, filePathOf(uri))) {
       return false;
     }
   }
 #endif
-  delegate_ = std::move(delegate);
-  uri_ = uri;
+  {
+    const std::lock_guard<std::mutex> lock(delegateMutex_);
+    activeDelegate_.reset();
+    delegate_ = std::move(delegate);
+    uri_ = uri;
+  }
   return true;
 }
 
 int AVDefaultDataSource::readAt(const long position, uint8_t* buffer, const size_t offset,
                                 const size_t length) {
-  if (delegate_ == nullptr) {
+  if (cancelled_.load(std::memory_order_acquire)) {
     return -1;
   }
-  return delegate_->readAt(position, buffer, offset, length);
+  std::shared_ptr<AVDataSource> delegate;
+  {
+    const std::lock_guard<std::mutex> lock(delegateMutex_);
+    delegate = delegate_;
+  }
+  if (delegate == nullptr) {
+    return -1;
+  }
+  return delegate->readAt(position, buffer, offset, length);
 }
 
 long AVDefaultDataSource::getLength() const {
-  return delegate_ != nullptr ? delegate_->getLength() : -1;
+  std::shared_ptr<AVDataSource> delegate;
+  {
+    const std::lock_guard<std::mutex> lock(delegateMutex_);
+    delegate = delegate_;
+  }
+  return delegate != nullptr ? delegate->getLength() : -1;
 }
 
 void AVDefaultDataSource::close() {
-  if (delegate_ != nullptr) {
-    delegate_->close();
-    delegate_.reset();
+  std::shared_ptr<AVDataSource> delegate;
+  {
+    const std::lock_guard<std::mutex> lock(delegateMutex_);
+    delegate = std::move(delegate_);
+    activeDelegate_.reset();
+    uri_.clear();
   }
-  uri_.clear();
+  if (delegate != nullptr) {
+    delegate->close();
+  }
+}
+
+void AVDefaultDataSource::cancel() {
+  cancelled_.store(true, std::memory_order_release);
+  std::shared_ptr<AVDataSource> delegate;
+  {
+    const std::lock_guard<std::mutex> lock(delegateMutex_);
+    delegate = activeDelegate_ != nullptr ? activeDelegate_ : delegate_;
+  }
+  if (delegate != nullptr) {
+    delegate->cancel();
+  }
 }
 
 bool AVDefaultDataSource::isOpen() const {
-  return delegate_ != nullptr && delegate_->isOpen();
+  std::shared_ptr<AVDataSource> delegate;
+  {
+    const std::lock_guard<std::mutex> lock(delegateMutex_);
+    delegate = delegate_;
+  }
+  return delegate != nullptr && delegate->isOpen();
 }
 
 AVDataSourceFactory createDefaultDataSourceFactory() {

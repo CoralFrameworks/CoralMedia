@@ -19,6 +19,7 @@
 
 #include "BoxWriter.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -44,6 +45,9 @@ uint16_t packLanguage(const std::string& language);
 /** Writes the 3x3 transformation matrix for a clockwise rotation in degrees. */
 void writeMatrix(BoxWriter& writer, int rotation);
 
+/** Writes an explicit 3x3 transformation matrix in MP4 [a b u c d v x y w] order. */
+void writeMatrix(BoxWriter& writer, const std::array<float, 9>& matrix);
+
 void writeFtyp(BoxWriter& writer);
 
 void writeMvhd(BoxWriter& writer, int64_t durationUs, int64_t movieTimescale, int nextTrackId, int64_t creationTime,
@@ -51,7 +55,7 @@ void writeMvhd(BoxWriter& writer, int64_t durationUs, int64_t movieTimescale, in
 
 void writeTkhd(BoxWriter& writer, int trackId, int64_t presentationDurationUs, int64_t movieTimescale,
         int64_t creationTime, int64_t modificationTime, int rotation, int alternateGroup, bool enabled, bool audio,
-        int width, int height);
+        int width, int height, const std::array<float, 9>* transformMatrix = nullptr);
 
 void writeMdhd(BoxWriter& writer, int64_t durationTicks, int64_t timescale, int64_t creationTime,
         int64_t modificationTime, const std::string& language);

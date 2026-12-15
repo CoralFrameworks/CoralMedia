@@ -18,8 +18,10 @@
 #define CORAL_DATASOURCE_DATA_SOURCE_H
 
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -84,6 +86,12 @@ public:
    * Closes the data source and releases the underlying resource. Idempotent.
    */
   virtual void close() = 0;
+
+  /**
+   * Requests cancellation of an in-progress open or read. Best-effort: implementations that have
+   * no interruptible operation keep the default no-op.
+   */
+  virtual void cancel() {}
 
   /**
    * Returns whether the data source is currently open.
@@ -235,6 +243,8 @@ public:
 
   void close() override;
 
+  void cancel() override;
+
   [[nodiscard]] bool isOpen() const override;
 
   [[nodiscard]] int getResponseCode() const override { return lastHttpResponseCode_; }
@@ -247,7 +257,10 @@ private:
    */
   std::unique_ptr<AVHttpDataSourceFactory> httpDataSourceFactory_;
 
+  mutable std::mutex delegateMutex_;
   std::shared_ptr<AVDataSource> delegate_;
+  std::shared_ptr<AVDataSource> activeDelegate_;
+  std::atomic_bool cancelled_{ false };
   std::string uri_;
   /** The status of the last delegated HTTP open, kept after the delegate closed its request. */
   int lastHttpResponseCode_ = 0;

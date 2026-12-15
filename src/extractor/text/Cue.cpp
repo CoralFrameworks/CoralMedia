@@ -43,8 +43,11 @@ bool operator==(const AVCueSpan& lhs, const AVCueSpan& rhs) {
   }
   const auto& leftEmphasis = lhs.emphasis;
   const auto& rightEmphasis = rhs.emphasis;
-  return leftEmphasis.mark == rightEmphasis.mark && leftEmphasis.mode == rightEmphasis.mode &&
-         leftEmphasis.fillColor == rightEmphasis.fillColor;
+  if (leftEmphasis.mark != rightEmphasis.mark || leftEmphasis.mode != rightEmphasis.mode ||
+      leftEmphasis.fillColor != rightEmphasis.fillColor) {
+    return false;
+  }
+  return lhs.block == rhs.block;
 }
 
 bool operator==(const AVCueBitmap& lhs, const AVCueBitmap& rhs) {
@@ -54,7 +57,9 @@ bool operator==(const AVCueBitmap& lhs, const AVCueBitmap& rhs) {
 }
 
 bool operator==(const AVCue& lhs, const AVCue& rhs) {
-  return lhs.text == rhs.text && lhs.spans == rhs.spans && lhs.bitmap == rhs.bitmap &&
+  return lhs.text == rhs.text && lhs.id == rhs.id && lhs.classes == rhs.classes &&
+         lhs.classRanges == rhs.classRanges &&
+         lhs.spans == rhs.spans && lhs.bitmap == rhs.bitmap &&
          lhs.textAlignment == rhs.textAlignment &&
          lhs.multiRowAlignment == rhs.multiRowAlignment && lhs.line == rhs.line &&
          lhs.lineType == rhs.lineType && lhs.lineAnchor == rhs.lineAnchor &&
@@ -78,6 +83,15 @@ std::string AVCue::toString() const {
   }
   if (!spans.empty()) {
     stream << ",spans=" << spans.size();
+  }
+  if (!id.empty()) {
+    stream << ",id=\"" << id << "\"";
+  }
+  if (!classes.empty()) {
+    stream << ",classes=" << classes.size();
+  }
+  if (!classRanges.empty()) {
+    stream << ",classRanges=" << classRanges.size();
   }
   if (hasRenderingAttributes()) {
     stream << ",renderingAttributes";

@@ -987,11 +987,17 @@ void AVMp4Extractor::parseTrak(AVDataBuffer& data, const uint64_t offset, const 
         parseMdia(data, box.payloadOffset, box.payloadSize, track);
         break;
       }
-      case kTref:
-      case kUdta:
+      case kUdta: {
+        parseUdta(data, box.payloadOffset, box.payloadSize, &track.metadata);
+        break;
+      }
+      case kTref: {
+        parseTref(data, box.payloadOffset, box.payloadSize, track);
+        break;
+      }
       case kMeta:
       case kPssh: {
-        // Track references, user data and protection metadata are not needed.
+        // User data and protection metadata are not needed.
         break;
       }
       default: {
@@ -1071,23 +1077,59 @@ void AVMp4Extractor::parseTkhd(AVDataBuffer& data, const uint64_t offset, const 
   }
   // The track header stores the volume as an 8.8 fixed-point value; layer and alternate group sit
   // before it, followed by two reserved bytes.
+  track.alternateGroup = loadUInt16(data, cursor + 2);
   track.volume = static_cast<float>(loadUInt16(data, cursor + 4)) / 256.0f;
   cursor += 8;
   if (cursor + 36 + 8 > end) {
     return;
   }
-  // The transformation matrix is stored in 16.16 fixed point, and only the four entries that carry
-  // the rotation are of interest.
-  const int32_t a = loadInt32(data, cursor);
-  const int32_t b = loadInt32(data, cursor + 4);
-  const int32_t c = loadInt32(data, cursor + 12);
-  const int32_t d = loadInt32(data, cursor + 16);
+  // The transformation matrix is stored in 16.16 fixed point. A plain quarter turn stays the
+  // rotation field; any other 2D affine matrix (scale, skew, translation) is kept whole.
+  std::array<int32_t, 9> matrix{};
+  for (size_t index = 0; index < matrix.size(); ++index) {
+    matrix[index] = loadInt32(data, cursor + static_cast<uint64_t>(index) * 4);
+  }
+  const int32_t a = matrix[0];
+  const int32_t b = matrix[1];
+  const int32_t c = matrix[3];
+  const int32_t d = matrix[4];
   if (a == 0 && b == kFixedPointOne && c == kFixedPointMinusOne && d == 0) {
     track.rotation = 90;
   } else if (a == 0 && b == kFixedPointMinusOne && c == kFixedPointOne && d == 0) {
     track.rotation = 270;
   } else if (a == kFixedPointMinusOne && b == 0 && c == 0 && d == kFixedPointMinusOne) {
     track.rotation = 180;
+  } else if (a != kFixedPointOne || b != 0 || c != 0 || d != kFixedPointOne ||
+             matrix[6] != 0 || matrix[7] != 0) {
+    track.hasTransformMatrix = true;
+    for (size_t index = 0; index < matrix.size(); ++index) {
+      track.transformMatrix[index] = static_cast<float>(matrix[index]) / 65536.0f;
+    }
+  }
+}
+
+void AVMp4Extractor::parseTref(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
+                               Track& track) {
+  const uint64_t end = offset + size;
+  uint64_t cursor = offset;
+  while (cursor + 8 <= end) {
+    const BoxHeader box = readBoxHeader(data, cursor, end);
+    if (!box.valid) {
+      break;
+    }
+    if (box.payloadSize >= 4 && box.payloadSize % 4 == 0 &&
+        box.payloadSize / 4 <= 4096) {
+      std::vector<int> references;
+      references.reserve(static_cast<size_t>(box.payloadSize / 4));
+      for (uint64_t index = 0; index < box.payloadSize; index += 4) {
+        references.push_back(static_cast<int>(loadUInt32(data, box.payloadOffset + index)));
+      }
+      track.trackReferences[fourCcToString(box.type)] = std::move(references);
+    }
+    if (box.nextOffset <= cursor) {
+      break;
+    }
+    cursor = box.nextOffset;
   }
 }
 
@@ -2562,7 +2604,9 @@ void AVMp4Extractor::parseMvex(AVDataBuffer& data, const uint64_t offset, const 
   }
 }
 
-void AVMp4Extractor::parseUdta(AVDataBuffer& data, const uint64_t offset, const uint64_t size) {
+void AVMp4Extractor::parseUdta(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
+                               std::vector<std::shared_ptr<Metadata::Entry>>* target) {
+  auto& destination = target != nullptr ? *target : movieMetadata_;
   const uint64_t end = offset + size;
   uint64_t cursor = offset;
   while (cursor + 8 <= end) {
@@ -2580,13 +2624,13 @@ void AVMp4Extractor::parseUdta(AVDataBuffer& data, const uint64_t offset, const 
         double latitude = 0;
         double longitude = 0;
         if (std::sscanf(text.c_str(), "%lf%lf", &latitude, &longitude) == 2) {
-          movieMetadata_.push_back(std::make_shared<Mp4LocationData>(latitude, longitude));
+          destination.push_back(std::make_shared<Mp4LocationData>(latitude, longitude));
         }
       }
     } else if (box.type == kMeta) {
-      parseMetaBox(data, box.payloadOffset, box.payloadSize);
+      parseMetaBox(data, box.payloadOffset, box.payloadSize, target);
     } else if (box.type == kChpl) {
-      parseChpl(data, box.payloadOffset, box.payloadSize);
+      parseChpl(data, box.payloadOffset, box.payloadSize, target);
     }
     if (box.nextOffset <= cursor) {
       break;
@@ -2595,7 +2639,8 @@ void AVMp4Extractor::parseUdta(AVDataBuffer& data, const uint64_t offset, const 
   }
 }
 
-void AVMp4Extractor::parseMetaBox(AVDataBuffer& data, const uint64_t offset, const uint64_t size) {
+void AVMp4Extractor::parseMetaBox(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
+                                  std::vector<std::shared_ptr<Metadata::Entry>>* target) {
   // A meta box is a full box, i.e. its children follow its version and flags.
   if (size < 4) {
     return;
@@ -2627,7 +2672,7 @@ void AVMp4Extractor::parseMetaBox(AVDataBuffer& data, const uint64_t offset, con
       break;
     }
     if (box.type == kIlst) {
-      parseIlst(data, box.payloadOffset, box.payloadSize, keys);
+      parseIlst(data, box.payloadOffset, box.payloadSize, keys, target);
       break;
     }
     if (box.nextOffset <= cursor) {
@@ -2665,7 +2710,9 @@ void AVMp4Extractor::parseKeys(AVDataBuffer& data, const uint64_t offset, const 
 }
 
 void AVMp4Extractor::parseIlst(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
-                               const std::vector<std::string>& keys) {
+                               const std::vector<std::string>& keys,
+                               std::vector<std::shared_ptr<Metadata::Entry>>* target) {
+  auto& destination = target != nullptr ? *target : movieMetadata_;
   const uint64_t end = offset + size;
   uint64_t cursor = offset;
   while (cursor + 8 <= end) {
@@ -2688,7 +2735,7 @@ void AVMp4Extractor::parseIlst(AVDataBuffer& data, const uint64_t offset, const 
           const uint64_t valueOffset = box.payloadOffset + 8;
           const uint64_t valueSize = box.payloadSize - 8;
           std::vector<uint8_t> value(data.array() + valueOffset, data.array() + valueOffset + valueSize);
-          movieMetadata_.push_back(std::make_shared<MdtaMetadataEntry>(
+          destination.push_back(std::make_shared<MdtaMetadataEntry>(
             keys[item.type - 1], std::move(value), mdtaValueType(typeCode)));
         }
         if (box.nextOffset <= child) {
@@ -2704,7 +2751,8 @@ void AVMp4Extractor::parseIlst(AVDataBuffer& data, const uint64_t offset, const 
   }
 }
 
-void AVMp4Extractor::parseChpl(AVDataBuffer& data, const uint64_t offset, const uint64_t size) {
+void AVMp4Extractor::parseChpl(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
+                               std::vector<std::shared_ptr<Metadata::Entry>>* target) {
   // A chpl box is a full box: version and flags, a reserved word and the number of chapters.
   if (size < 9) {
     return;
@@ -2728,7 +2776,8 @@ void AVMp4Extractor::parseChpl(AVDataBuffer& data, const uint64_t offset, const 
                                       static_cast<size_t>(titleLength)));
     cursor += titleLength;
   }
-  movieMetadata_.push_back(std::make_shared<Mp4ChaptersData>(std::move(chapters)));
+  auto& destination = target != nullptr ? *target : movieMetadata_;
+  destination.push_back(std::make_shared<Mp4ChaptersData>(std::move(chapters)));
 }
 
 void AVMp4Extractor::parseEmsg(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
@@ -3437,7 +3486,12 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
   format->setContainerMimeType(description.subtitle || description.metadata
                                  ? MimeTypes::APPLICATION_MP4
                                  : (description.video ? MimeTypes::VIDEO_MP4 : MimeTypes::AUDIO_MP4));
+  if (track.hasTransformMatrix) {
+    format->setTransformMatrix(track.transformMatrix);
+  }
   format->setTrackId(static_cast<int>(track.trackId));
+  format->setAlternateGroup(track.alternateGroup);
+  format->setTrackReferences(track.trackReferences);
   format->setDurationUs(track.durationUs);
   if (!track.language.empty()) {
     format->setLanguage(track.language);
@@ -3485,11 +3539,12 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
   for (size_t i = 0; i < description.codecSpecificData.size(); ++i) {
     format->setCodecSpecificData(static_cast<int>(i), description.codecSpecificData[i]);
   }
-  if (!movieMetadata_.empty()) {
-    // The Java extractor attaches the file-level metadata to the format of every track.
-    auto metadata = std::make_shared<Metadata>(std::vector<std::shared_ptr<Metadata::Entry>>{});
-    metadata->appendedEntries(movieMetadata_);
-    format->setMetadata(metadata);
+  if (!track.metadata.empty() || !movieMetadata_.empty()) {
+    // The track's own metadata comes first; the Java extractor attaches the file-level metadata to
+    // every track format, so append it after the track's entries.
+    auto entries = track.metadata;
+    entries.insert(entries.end(), movieMetadata_.begin(), movieMetadata_.end());
+    format->setMetadata(std::make_shared<Metadata>(std::move(entries)));
   }
   return format;
 }

@@ -118,6 +118,18 @@ void writeMatrix(BoxWriter& writer, const int rotation) {
   writer.i32(0x40000000);
 }
 
+void writeMatrix(BoxWriter& writer, const std::array<float, 9>& matrix) {
+  for (const float value: matrix) {
+    const double fixed = std::isfinite(value)
+                           ? static_cast<double>(value) * static_cast<double>(kMatrixOne)
+                           : 0.0;
+    const double clamped = std::clamp(fixed,
+      static_cast<double>(std::numeric_limits<int32_t>::min()),
+      static_cast<double>(std::numeric_limits<int32_t>::max()));
+    writer.i32(static_cast<int32_t>(std::llround(clamped)));
+  }
+}
+
 void writeFtyp(BoxWriter& writer) {
   const size_t box = writer.beginBox("ftyp");
   writer.fourcc("isom");
@@ -159,7 +171,8 @@ void writeMvhd(BoxWriter& writer, const int64_t durationUs, const int64_t movieT
 
 void writeTkhd(BoxWriter& writer, const int trackId, const int64_t presentationDurationUs, const int64_t movieTimescale,
         const int64_t creationTime, const int64_t modificationTime, const int rotation, const int alternateGroup,
-        const bool enabled, const bool audio, const int width, const int height) {
+        const bool enabled, const bool audio, const int width, const int height,
+        const std::array<float, 9>* transformMatrix) {
   const int64_t durationTicks = std::max<int64_t>(0, scaleUsToTicks(presentationDurationUs, movieTimescale));
   const bool version1 = durationTicks > std::numeric_limits<uint32_t>::max();
   const uint32_t flags = 0x2u | (enabled ? 0x1u : 0u);
@@ -184,7 +197,11 @@ void writeTkhd(BoxWriter& writer, const int trackId, const int64_t presentationD
   writer.u16(static_cast<uint16_t>(std::max(0, alternateGroup)));
   writer.u16(audio ? 0x0100 : 0); // volume
   writer.u16(0);
-  writeMatrix(writer, rotation);
+  if (transformMatrix != nullptr) {
+    writeMatrix(writer, *transformMatrix);
+  } else {
+    writeMatrix(writer, rotation);
+  }
   writer.u32(audio ? 0 : static_cast<uint32_t>(std::max(0, width)) << 16);
   writer.u32(audio ? 0 : static_cast<uint32_t>(std::max(0, height)) << 16);
   writer.endBox(tkhd);

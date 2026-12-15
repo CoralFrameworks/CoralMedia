@@ -60,12 +60,13 @@ bool subtypeFor(const VideoCodecType type, GUID& subtype) {
 class EncoderInputBuffer final : public HardwarePixelBuffer,
                                  public std::enable_shared_from_this<EncoderInputBuffer> {
 public:
-  EncoderInputBuffer(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, const int width, const int height)
-    : mTexture(std::move(texture)), mWidth(width), mHeight(height) {
+  EncoderInputBuffer(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, const int width,
+      const int height, const bool p010 = false)
+    : mTexture(std::move(texture)), mWidth(width), mHeight(height), mP010(p010) {
   }
 
   [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatBGRA;
+    return mP010 ? PixelFormat::kFormatP010 : PixelFormat::kFormatBGRA;
   }
 
   [[nodiscard]] int width() const override { return mWidth; }
@@ -74,7 +75,9 @@ public:
     return const_cast<ID3D11Texture2D*>(mTexture.Get());
   }
   [[nodiscard]] uint32_t getSubresource() const override { return 0; }
-  [[nodiscard]] TextureFormat getTextureFormat() const override { return TextureFormat::kRgba; }
+  [[nodiscard]] TextureFormat getTextureFormat() const override {
+    return mP010 ? TextureFormat::kP010 : TextureFormat::kRgba;
+  }
 
   void release() override {
     // The encoder owns the texture; the pool slot is recycled by dequeueInputBuffer().
@@ -88,6 +91,7 @@ private:
   Microsoft::WRL::ComPtr<ID3D11Texture2D> mTexture;
   int mWidth = 0;
   int mHeight = 0;
+  bool mP010 = false;
 };
 
 Microsoft::WRL::ComPtr<IMFTransform> activateHardwareEncoder(const GUID& subtype) {
@@ -165,6 +169,11 @@ bool WmfHardwareVideoEncoder::configure(const std::shared_ptr<MediaFormat>& form
                  ? format->getFrameRate()
                  : 30;
   mInputFormat = format;
+  mInputP010 = format->getPixelFormat() == PixelFormat::kFormatP010;
+  if (mInputP010 && mCodecType != VideoCodecType::kVideoCodecTypeHevc) {
+    MINILOG_ERROR("a 10-bit P010 encoder input requires the HEVC codec");
+    return false;
+  }
 
   GUID outputSubtype{};
   if (!subtypeFor(mCodecType, outputSubtype)) {
@@ -220,7 +229,7 @@ bool WmfHardwareVideoEncoder::configure(const std::shared_ptr<MediaFormat>& form
   poolDescription.Height = static_cast<UINT>(mHeight);
   poolDescription.MipLevels = 1;
   poolDescription.ArraySize = 1;
-  poolDescription.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  poolDescription.Format = mInputP010 ? DXGI_FORMAT_P010 : DXGI_FORMAT_B8G8R8A8_UNORM;
   poolDescription.SampleDesc.Count = 1;
   poolDescription.Usage = D3D11_USAGE_DEFAULT;
   poolDescription.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -232,7 +241,7 @@ bool WmfHardwareVideoEncoder::configure(const std::shared_ptr<MediaFormat>& form
       release();
       return false;
     }
-    slot.buffer = std::make_shared<EncoderInputBuffer>(slot.texture, mWidth, mHeight);
+    slot.buffer = std::make_shared<EncoderInputBuffer>(slot.texture, mWidth, mHeight, mInputP010);
     if (slot.buffer == nullptr) {
       release();
       return false;
@@ -280,19 +289,23 @@ bool WmfHardwareVideoEncoder::configureTypes() {
   outputType->SetUINT64(MF_MT_FRAME_RATE, ::Pack2UINT32AsUINT64(static_cast<UINT32>(mFrameRate), 1));
   outputType->SetUINT64(MF_MT_PIXEL_ASPECT_RATIO, ::Pack2UINT32AsUINT64(1, 1));
   outputType->SetUINT32(MF_MT_AVG_BITRATE, static_cast<UINT32>(bitrate));
+  if (mInputP010) {
+    outputType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_10);
+  }
   if (FAILED(mTransform->SetOutputType(0, outputType.Get(), 0))) {
     MINILOG_ERROR("the hardware encoder refused the H.264/HEVC output type");
     return false;
   }
 
-  // The engine produces BGRA8. `MFVideoFormat_ARGB32` names the same byte order to WMF, and the
-  // hardware MFTs accept it as a texture input; the bind flag lets the MFT read a render target.
+  // The engine produces BGRA8 for SDR or P010 for HDR. `MFVideoFormat_ARGB32` names the BGRA byte
+  // order to WMF, and the hardware MFTs accept it as a texture input; the bind flag lets the MFT
+  // read a render target.
   ComPtr<IMFMediaType> inputType;
   if (FAILED(::MFCreateMediaType(&inputType)) || inputType == nullptr) {
     return false;
   }
   inputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-  inputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_ARGB32);
+  inputType->SetGUID(MF_MT_SUBTYPE, mInputP010 ? MFVideoFormat_P010 : MFVideoFormat_ARGB32);
   inputType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
   inputType->SetUINT64(MF_MT_FRAME_SIZE, ::Pack2UINT32AsUINT64(static_cast<UINT32>(mWidth),
     static_cast<UINT32>(mHeight)));
@@ -683,8 +696,4 @@ bool WmfHardwareVideoEncoder::isSupported(const VideoCodecType formatType) {
 }
 
 } // namespace coral
-
-
-
-
 

@@ -23,9 +23,11 @@
 #include <coral/media/Types.h>
 
 #include <cstdint>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -317,6 +319,35 @@ public:
   [[nodiscard]] int getRotation() const { return mRotationDegrees; }
 
   void setRotation(const int rotation) { mRotationDegrees = rotation; }
+
+  /**
+   * The 3x3 track transformation matrix in MP4's [a b u c d v x y w] order, when the container
+   * declares a transform that is not just a quarter-turn rotation.
+   */
+  [[nodiscard]] bool hasTransformMatrix() const { return mHasTransformMatrix; }
+  [[nodiscard]] const std::array<float, 9>& getTransformMatrix() const { return mTransformMatrix; }
+  void setTransformMatrix(const std::array<float, 9>& matrix) {
+    mTransformMatrix = matrix;
+    mHasTransformMatrix = true;
+  }
+  void clearTransformMatrix() {
+    mTransformMatrix = {};
+    mHasTransformMatrix = false;
+  }
+
+  /** The MP4 alternate group of the track; zero means the track has no alternate relationship. */
+  [[nodiscard]] int getAlternateGroup() const { return mAlternateGroup; }
+
+  void setAlternateGroup(int alternateGroup) { mAlternateGroup = alternateGroup; }
+
+  /** The track references by MP4 reference type, e.g. `cdsc`; each value is a referenced track ID. */
+  [[nodiscard]] const std::map<std::string, std::vector<int>>& getTrackReferences() const {
+    return mTrackReferences;
+  }
+
+  void setTrackReferences(std::map<std::string, std::vector<int>> references) {
+    mTrackReferences = std::move(references);
+  }
 
   /** HDR/color information of the video, or default-constructed values when unknown. */
   [[nodiscard]] const ColorInfo& getColorInfo() const { return mColorInfo; }
@@ -667,6 +698,11 @@ private:
    * {@link CueReplacementBehavior}.
    */
   CueReplacementBehavior mCueReplacementBehavior;
+
+  std::array<float, 9> mTransformMatrix{};
+  bool mHasTransformMatrix = false;
+  int mAlternateGroup = 0;
+  std::map<std::string, std::vector<int>> mTrackReferences;
 };
 
 } // namespace coral

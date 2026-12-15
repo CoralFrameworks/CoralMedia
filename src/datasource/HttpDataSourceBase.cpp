@@ -81,9 +81,16 @@ HttpDataSourceBase::HttpDataSourceBase(Parameters parameters) noexcept
 
 HttpDataSourceBase::~HttpDataSourceBase() { close(); }
 
+std::shared_ptr<HttpDataSourceBase::Connection>
+HttpDataSourceBase::currentConnection() const {
+  const std::lock_guard<std::mutex> lock(connectionMutex_);
+  return connection_;
+}
+
 int HttpDataSourceBase::getResponseCode() const {
-  if (connection_ != nullptr) {
-    const int code = connection_->getResponseCode();
+  const auto connection = currentConnection();
+  if (connection != nullptr) {
+    const int code = connection->getResponseCode();
     if (code > 0) {
       lastResponseCode_ = code;
     }
@@ -94,12 +101,17 @@ int HttpDataSourceBase::getResponseCode() const {
 bool HttpDataSourceBase::open(const std::string& uri) {
   close();
   lastResponseCode_ = 0;
+  cancelled_.store(false, std::memory_order_release);
 
-  auto connection = createConnection(uri);
-  if (connection == nullptr) {
+  auto created = createConnection(uri);
+  if (created == nullptr) {
     return false;
   }
-  connection_ = std::move(connection);
+  std::shared_ptr<Connection> connection(std::move(created));
+  {
+    const std::lock_guard<std::mutex> lock(connectionMutex_);
+    connection_ = connection;
+  }
   uri_ = uri;
   // The first request reads the media from its beginning and reports its length.
   if (!openRequest(0)) {
@@ -113,7 +125,8 @@ bool HttpDataSourceBase::open(const std::string& uri) {
 }
 
 bool HttpDataSourceBase::openRequest(const long position) {
-  if (connection_ == nullptr) {
+  const auto connection = currentConnection();
+  if (connection == nullptr || cancelled_.load(std::memory_order_acquire)) {
     return false;
   }
   closeRequest();
@@ -132,11 +145,11 @@ bool HttpDataSourceBase::openRequest(const long position) {
     headers.append(property.second);
   }
 
-  if (!connection_->openRequest(position, headers)) {
+  if (!connection->openRequest(position, headers)) {
     return false;
   }
 
-  const int statusCode = connection_->getResponseCode();
+  const int statusCode = connection->getResponseCode();
   // A server that ignores the range request answers with the whole media, which is only usable when it
   // was asked from its beginning.
   if (statusCode != 200 && statusCode != 206) {
@@ -152,8 +165,8 @@ bool HttpDataSourceBase::openRequest(const long position) {
   }
 
   const long total = statusCode == 206
-                       ? parseContentRangeLength(connection_->getResponseHeader("Content-Range"))
-                       : parseContentLength(connection_->getResponseHeader("Content-Length"));
+                       ? parseContentRangeLength(connection->getResponseHeader("Content-Range"))
+                       : parseContentLength(connection->getResponseHeader("Content-Length"));
   if (total > 0) {
     length_ = total;
   }
@@ -164,7 +177,7 @@ bool HttpDataSourceBase::openRequest(const long position) {
 
 int HttpDataSourceBase::readAt(const long position, uint8_t* buffer, const size_t offset,
                                const size_t length) {
-  if (!isOpen() || buffer == nullptr) {
+  if (cancelled_.load(std::memory_order_acquire) || !isOpen() || buffer == nullptr) {
     return -1;
   }
   if (position < 0) {
@@ -205,9 +218,16 @@ bool HttpDataSourceBase::fillWindow(const long position) {
   window_.resize(READ_AHEAD_SIZE);
 
   long readPosition = position;
+  const auto connection = currentConnection();
+  if (connection == nullptr || cancelled_.load(std::memory_order_acquire)) {
+    return false;
+  }
   while (windowLength_ < window_.size()) {
+    if (cancelled_.load(std::memory_order_acquire)) {
+      return false;
+    }
     const size_t remaining = window_.size() - windowLength_;
-    const long read = connection_->read(window_.data() + windowLength_,
+    const long read = connection->read(window_.data() + windowLength_,
       std::min(remaining, MAX_READ_SIZE));
     if (read < 0) {
       if (windowLength_ == 0) {
@@ -229,14 +249,22 @@ bool HttpDataSourceBase::fillWindow(const long position) {
 }
 
 void HttpDataSourceBase::closeRequest() {
-  if (connection_ != nullptr) {
-    connection_->closeRequest();
+  const auto connection = currentConnection();
+  if (connection != nullptr) {
+    connection->closeRequest();
   }
   requestOpen_ = false;
 }
 
 void HttpDataSourceBase::close() {
-  connection_.reset();
+  std::shared_ptr<Connection> connection;
+  {
+    const std::lock_guard<std::mutex> lock(connectionMutex_);
+    connection = std::move(connection_);
+  }
+  if (connection != nullptr) {
+    connection->closeRequest();
+  }
   uri_.clear();
   length_ = -1;
   window_.clear();
@@ -244,6 +272,14 @@ void HttpDataSourceBase::close() {
   windowLength_ = 0;
   requestOpen_ = false;
   requestPosition_ = 0;
+}
+
+void HttpDataSourceBase::cancel() {
+  cancelled_.store(true, std::memory_order_release);
+  const auto connection = currentConnection();
+  if (connection != nullptr) {
+    connection->cancel();
+  }
 }
 
 } // namespace coral

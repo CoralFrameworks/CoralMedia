@@ -19,6 +19,7 @@
 
 #include <coral/codec/MediaMetadataRetriever.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -55,10 +56,7 @@ public:
 
   ExtractorMetadataRetriever& operator=(const ExtractorMetadataRetriever& other) = delete;
 
-  /**
-   * Does nothing: the media of a data source is read synchronously, therefore a read that started
-   * has already finished when the caller can cancel it.
-   */
+  /** Stops a preparation that has not finished reading its header and removes the pending media. */
   void cancelLoading() override;
 
   int getTrackCount() override;
@@ -79,9 +77,12 @@ private:
 
   std::string mUrl;
   std::shared_ptr<AVDataSource> mDataSource;
+  std::shared_ptr<AVDataSource> mActiveDataSource;
+  mutable std::mutex mActiveDataSourceMutex;
   std::unique_ptr<AVReader> mReader;
   std::vector<int> mTrackIds;
   std::mutex mMutex;
+  std::atomic_bool mCancelled{ false };
   bool mPrepared = false;
   bool mPrepareFailed = false;
 };

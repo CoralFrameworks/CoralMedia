@@ -121,6 +121,14 @@ public:
     }
     applyStyleSheet();
     cue.text = std::move(mText);
+    cue.id = mCueId;
+    cue.classes = std::move(mCueClasses);
+    cue.classRanges.clear();
+    for (const auto& range: mRanges) {
+      for (const auto& className: range.classes) {
+        cue.classRanges.push_back({ className, range.start, range.end });
+      }
+    }
     cue.spans = std::move(mSpans);
   }
 
@@ -163,6 +171,9 @@ private:
       const std::string className = trim(parts[i]);
       if (!className.empty()) {
         tag.classes.push_back(className);
+        if (std::find(mCueClasses.begin(), mCueClasses.end(), className) == mCueClasses.end()) {
+          mCueClasses.push_back(className);
+        }
       }
     }
     mStack.push_back(std::move(tag));
@@ -651,6 +662,7 @@ private:
   std::vector<TagRange> mRanges;
   const std::vector<CssStyle>* mStyles = nullptr;
   std::string mCueId;
+  std::vector<std::string> mCueClasses;
 };
 
 float derivePosition(const AVCue::Alignment alignment) {

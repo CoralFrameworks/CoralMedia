@@ -162,6 +162,8 @@ std::shared_ptr<MediaFormat> MediaFormat::buildUpon() const {
   format->mRequiresFrameReordering = mRequiresFrameReordering;
   format->mPreferredVolume = mPreferredVolume;
   format->mRotationDegrees = mRotationDegrees;
+  format->mTransformMatrix = mTransformMatrix;
+  format->mHasTransformMatrix = mHasTransformMatrix;
   format->mColorInfo = mColorInfo;
   format->mCleanAperture = mCleanAperture;
   format->mHasCleanAperture = mHasCleanAperture;

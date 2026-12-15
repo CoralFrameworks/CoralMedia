@@ -371,6 +371,8 @@ enum class PixelFormat : int8_t {
   kFormatGray = 5,
   //!< A type constant for 10-bit bi-planar 4:2:0 (P010), the HDR10/HLG decoder output.
   kFormatP010 = 6,
+  //!< A type constant for packed linear RGBA 16-bit float, the HDR working format.
+  kFormatRGBA16F = 7,
 };
 
 /**

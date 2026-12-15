@@ -127,6 +127,7 @@ private:
   int mHeight = 0;
   int mFrameRate = 30;
   int64_t mNextInputTimeUs = 0;
+  bool mInputP010 = false;
   bool mConfigured = false;
   bool mStarted = false;
   bool mNeedInput = false;

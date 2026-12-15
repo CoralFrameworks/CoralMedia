@@ -63,8 +63,15 @@ ExtractorMetadataRetriever::~ExtractorMetadataRetriever() {
 }
 
 void ExtractorMetadataRetriever::cancelLoading() {
-  // The reads are not asynchronous: there is nothing to cancel. The method exists because the
-  // interface mirrors the one of the platform, where a remote media is read in the background.
+  mCancelled.store(true, std::memory_order_release);
+  std::shared_ptr<AVDataSource> active;
+  {
+    const std::lock_guard<std::mutex> lock(mActiveDataSourceMutex);
+    active = mActiveDataSource;
+  }
+  if (active != nullptr) {
+    active->cancel();
+  }
 }
 
 int ExtractorMetadataRetriever::getTrackCount() {
@@ -92,6 +99,10 @@ bool ExtractorMetadataRetriever::prepareLocked() {
     // A media that was refused once is refused again: the retriever is asked about the same url.
     return false;
   }
+  if (mCancelled.load(std::memory_order_acquire)) {
+    mPrepareFailed = true;
+    return false;
+  }
   mPrepareFailed = true;
   if (mUrl.empty()) {
     MINILOG_WARN("the metadata of a media without a url cannot be read");
@@ -101,8 +112,24 @@ bool ExtractorMetadataRetriever::prepareLocked() {
   // The media is read with the data source of its scheme, exactly as the player reads it: the asset
   // of the platform, the media of a content provider and a file of the file system are all uris.
   auto dataSource = std::make_shared<AVDefaultDataSource>();
+  {
+    const std::lock_guard<std::mutex> lock(mActiveDataSourceMutex);
+    mActiveDataSource = dataSource;
+  }
+  const auto clearActive = [this, &dataSource]() {
+    const std::lock_guard<std::mutex> lock(mActiveDataSourceMutex);
+    if (mActiveDataSource == dataSource) {
+      mActiveDataSource.reset();
+    }
+  };
   if (!dataSource->open(mUrl)) {
     MINILOG_WARN("the metadata of {} was not read: the data source could not open it", mUrl);
+    clearActive();
+    return false;
+  }
+  if (mCancelled.load(std::memory_order_acquire)) {
+    dataSource->close();
+    clearActive();
     return false;
   }
   const int fileType = FileTypes::inferFileTypeFromUrl(mUrl);
@@ -113,6 +140,11 @@ bool ExtractorMetadataRetriever::prepareLocked() {
     // The data source of the reader is the one that was opened here, and the reader did not take it
     // over: closing it here is what releases the platform object of an asset or a provider.
     dataSource->close();
+    clearActive();
+    return false;
+  }
+  if (mCancelled.load(std::memory_order_acquire)) {
+    clearActive();
     return false;
   }
 
@@ -120,6 +152,10 @@ bool ExtractorMetadataRetriever::prepareLocked() {
   // the reader prepared: read the media until every declared track has one.
   bool missingFormat = hasMissingFormat(*reader);
   for (int read = 0; read < kMaxFormatReads && missingFormat; ++read) {
+    if (mCancelled.load(std::memory_order_acquire)) {
+      clearActive();
+      return false;
+    }
     const int result = reader->read();
     missingFormat = hasMissingFormat(*reader);
     if (result == AVReader::kResultError ||
@@ -142,6 +178,10 @@ void ExtractorMetadataRetriever::releaseLocked() {
   if (mDataSource != nullptr) {
     mDataSource->close();
     mDataSource.reset();
+  }
+  {
+    const std::lock_guard<std::mutex> lock(mActiveDataSourceMutex);
+    mActiveDataSource.reset();
   }
   mPrepared = false;
   mPrepareFailed = false;

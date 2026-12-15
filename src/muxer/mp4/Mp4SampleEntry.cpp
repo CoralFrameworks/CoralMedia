@@ -831,6 +831,23 @@ const char* sampleEntryFourcc(const Codec codec, const MediaFormat& format) {
       const int profile = dolbyVisionConfig(format).profile;
       return profile == 5 ? "dvh1" : profile == 9 ? "avc1" : "hvc1";
     }
+    case Codec::kProRes:
+      // ProRes carries no configuration record; the sample entry names the profile. The profile
+      // follows the FFmpeg ProRes values (LT, standard, HQ, 4444, 4444 XQ); 0 is both the unset
+      // value of MediaFormat and the proxy profile, and is written as the standard entry that the
+      // FFmpeg encoder produces by default.
+      switch (format.getProfile()) {
+        case 1:
+          return "apcs";
+        case 3:
+          return "apch";
+        case 4:
+          return "ap4h";
+        case 5:
+          return "ap4x";
+        default:
+          return "apcn";
+      }
     case Codec::kRawAudio:
       return "sowt";
     case Codec::kCea608:
@@ -1032,6 +1049,8 @@ Codec codecFor(const MediaFormat& format) {
       return Codec::kH263;
     case VideoCodecType::kVideoCodecTypeDolbyVision:
       return Codec::kDolbyVision;
+    case VideoCodecType::kVideoCodecTypeProRes:
+      return Codec::kProRes;
     default:
       break;
   }
@@ -1060,7 +1079,8 @@ bool isAudioCodec(const Codec codec) {
 
 bool isVideoCodec(const Codec codec) {
   return codec == Codec::kH264 || codec == Codec::kHevc || codec == Codec::kAv1 || codec == Codec::kVp9 ||
-         codec == Codec::kMpeg4 || codec == Codec::kH263 || codec == Codec::kDolbyVision;
+         codec == Codec::kMpeg4 || codec == Codec::kH263 || codec == Codec::kDolbyVision ||
+         codec == Codec::kProRes;
 }
 
 bool isCaptionCodec(const Codec codec) {

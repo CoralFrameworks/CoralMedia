@@ -41,10 +41,34 @@ namespace {
  * format instead of assuming I420 like the original implementation did.
  */
 bool convertToSoftwareFrame(const std::shared_ptr<AVPixelBuffer>& input, AVFrame* target,
-    const AVPixelFormat format) {
+    const AVPixelFormat format, SwsContext* swsContext) {
   if (input == nullptr || target == nullptr) return false;
   const int width = target->width;
   const int height = target->height;
+  if (format == AV_PIX_FMT_YUV422P10LE) {
+    if (swsContext == nullptr) return false;
+    const uint8_t* sourceData[4] = {};
+    int sourceLinesize[4] = {};
+    if (input->getFormat() == PixelFormat::kFormatI420) {
+      auto* sourceBuffer = static_cast<I420PixelBuffer*>(input.get());
+      sourceData[0] = sourceBuffer->dataY();
+      sourceData[1] = sourceBuffer->dataU();
+      sourceData[2] = sourceBuffer->dataV();
+      sourceLinesize[0] = sourceBuffer->strideY();
+      sourceLinesize[1] = sourceBuffer->strideU();
+      sourceLinesize[2] = sourceBuffer->strideV();
+    } else if (input->getFormat() == PixelFormat::kFormatNV12) {
+      auto* sourceBuffer = static_cast<NV12PixelBuffer*>(input.get());
+      sourceData[0] = sourceBuffer->dataY();
+      sourceData[1] = sourceBuffer->dataUV();
+      sourceLinesize[0] = sourceBuffer->strideY();
+      sourceLinesize[1] = sourceBuffer->strideUV();
+    } else {
+      return false;
+    }
+    return sws_scale(swsContext, sourceData, sourceLinesize, 0, height,
+        target->data, target->linesize) > 0;
+  }
   if (input->getFormat() == PixelFormat::kFormatI420) {
     auto* source = static_cast<I420PixelBuffer*>(input.get());
     if (format == AV_PIX_FMT_YUV420P) {
@@ -276,7 +300,7 @@ bool FfmpegVideoEncoder::encode() {
 
   // prepare cache frame
   cacheFrame->pts = av_rescale_q(inputBuffer->timeUs(), AVRational{1, AV_TIME_BASE}, pCodecContext->time_base);
-  if (!convertToSoftwareFrame(inputBuffer, cacheFrame.get(), mSoftwarePixelFormat)) {
+  if (!convertToSoftwareFrame(inputBuffer, cacheFrame.get(), mSoftwarePixelFormat, mSwsContext)) {
     inputBuffer->release();
     MINILOG_ERROR("Unsupported frame conversion for encoding: {} -> {}",
         static_cast<int>(inputBuffer->getFormat()),
@@ -359,7 +383,17 @@ bool FfmpegVideoEncoder::initEncoder() {
       return false;
     }
   } else {
-    codec = avcodec_find_encoder(codec_id);
+    if (codec_id == AV_CODEC_ID_PRORES) {
+      // The FFmpeg package carries both the legacy `prores` encoder and the full `prores_ks`
+      // (iCodec Pro) encoder. Prefer the latter so the output honors the ProRes profile from the
+      // export preset and accepts the 10-bit 4:2:2 input the encoder consumes.
+      codec = avcodec_find_encoder_by_name("prores_ks");
+      if (codec == nullptr) {
+        codec = avcodec_find_encoder(codec_id);
+      }
+    } else {
+      codec = avcodec_find_encoder(codec_id);
+    }
     if (codec == nullptr) {
       MINILOG_ERROR("Failed to find encoder: {}", avcodec_get_name(codec_id));
       return false;
@@ -420,8 +454,35 @@ bool FfmpegVideoEncoder::initEncoder() {
       pCodecContext->pix_fmt = AV_PIX_FMT_YUV420P;
     }
   } else {
-    pCodecContext->pix_fmt = inputPixelFormat;
-    mSoftwarePixelFormat = inputPixelFormat;
+    if (codec_id == AV_CODEC_ID_PRORES) {
+      // FFmpeg's ProRes encoders consume planar 10-bit 4:2:2 (or 4:4:4), never the 8-bit I420/NV12
+      // the rest of the pipeline produces. The conversion is done by the swscale context created
+      // below; the output format still names the source pixel format for the upstream frames.
+      mSoftwarePixelFormat = AV_PIX_FMT_YUV422P10LE;
+      pCodecContext->pix_fmt = mSoftwarePixelFormat;
+      const int profile = mediaFormat->getProfile();
+      pCodecContext->profile =
+          profile > 0 ? profile : AV_PROFILE_PRORES_STANDARD;
+      if (pCodecContext->priv_data != nullptr) {
+        av_opt_set_int(pCodecContext->priv_data, "profile", pCodecContext->profile, 0);
+      }
+    } else {
+      pCodecContext->pix_fmt = inputPixelFormat;
+      mSoftwarePixelFormat = inputPixelFormat;
+    }
+  }
+
+  if (mSoftwarePixelFormat == AV_PIX_FMT_YUV422P10LE) {
+    mSwsContext = sws_getContext(mediaFormat->getWidth(), mediaFormat->getHeight(),
+        inputPixelFormat, mediaFormat->getWidth(), mediaFormat->getHeight(),
+        mSoftwarePixelFormat, SWS_BICUBIC, nullptr, nullptr, nullptr);
+    if (mSwsContext == nullptr) {
+      releaseHardware();
+      releaseSoftwareFrame();
+      pCodecContext.reset();
+      MINILOG_ERROR("Failed to create the software conversion context for ProRes");
+      return false;
+    }
   }
 
   // open video encoder
@@ -506,6 +567,10 @@ void FfmpegVideoEncoder::releaseHardware() {
 }
 
 void FfmpegVideoEncoder::releaseSoftwareFrame() {
+  if (mSwsContext != nullptr) {
+    sws_freeContext(mSwsContext);
+    mSwsContext = nullptr;
+  }
   if (cacheFrame != nullptr) {
     // av_image_alloc() owns one allocation at data[0]; av_frame_unref() does not free it because the
     // frame has no buf[] reference to it.
@@ -544,6 +609,10 @@ void FfmpegVideoEncoder::prepareCodecConfig() {
     outputBuffer->setFlags(AVBufferFlags::kCodecConfig);
     outputBuffer->timeUs(0);
     auto outputData = outputBuffer->data();
+    if (outputData == nullptr) {
+      outputBuffer->ensureSpaceForWrite(pCodecContext->extradata_size);
+      outputData = outputBuffer->data();
+    }
     outputData->position(0);
     outputData->put(pCodecContext->extradata, pCodecContext->extradata_size);
     outputData->flip();
@@ -604,6 +673,10 @@ void FfmpegVideoEncoder::encodeFrame(AVFrame *frame) {
       auto timeUs = av_rescale_q(packet->pts, pCodecContext->time_base, AVRational{1, AV_TIME_BASE});
       buffer->timeUs(timeUs);
       auto outputBuffer = buffer->data();
+      if (outputBuffer == nullptr) {
+        buffer->ensureSpaceForWrite(packet->size);
+        outputBuffer = buffer->data();
+      }
       outputBuffer->position(0);
       outputBuffer->put(packet->data, packet->size);
       outputBuffer->flip();

@@ -183,6 +183,7 @@ private:
   AVBufferRef* mHwDeviceContext = nullptr;
   AVBufferRef* mHwFramesContext = nullptr;
   AVPixelFormat mSoftwarePixelFormat = AV_PIX_FMT_NONE;
+  SwsContext* mSwsContext = nullptr;
 
   std::deque<std::shared_ptr<AVPixelBuffer>> queuedInputBuffers;
   std::deque<std::shared_ptr<AVPacketBuffer>> queuedOutputBuffers;

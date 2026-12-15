@@ -824,12 +824,16 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   const int64_t delayUs = firstPts > 0 ? firstPts : 0;
   const int64_t trackDurationUs = delayUs + trackPresentationUs;
   const int rotation = mMetadata.orientation(track.format->getRotation());
+  const auto* transformMatrix = track.format->hasTransformMatrix()
+                                  ? &track.format->getTransformMatrix()
+                                  : nullptr;
   const int width = audio || text ? 0 : track.format->getWidth();
   const int height = audio || text ? 0 : track.format->getHeight();
 
   const size_t trak = writer.beginBox("trak");
   writeTkhd(writer, track.id, trackDurationUs, movieTimescale, mMetadata.creationTime(), mMetadata.modificationTime(),
-          rotation, track.options.alternateGroup, track.options.enabled, audio, width, height);
+          rotation, track.options.alternateGroup, track.options.enabled, audio, width, height,
+          transformMatrix);
 
   if (track.options.auxiliary) {
     // An auxiliary track describes a primary track. Prefer the first primary video track, and fall
@@ -934,6 +938,11 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   writer.endBox(stbl);
   writer.endBox(minf);
   writer.endBox(mdia);
+  {
+    Mp4Metadata trackMetadata;
+    trackMetadata.add(track.format != nullptr ? track.format->getMetadata() : nullptr);
+    trackMetadata.writeUdta(writer);
+  }
   writer.endBox(trak);
 }
 

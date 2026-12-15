@@ -40,6 +40,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <utility>
@@ -152,12 +153,14 @@ public:
 
   void closeRequest() override;
 
-  [[nodiscard]] int getResponseCode() const override { return responseCode_; }
+  void cancel() override;
+
+  [[nodiscard]] int getResponseCode() const override { return responseCode_.load(); }
 
   [[nodiscard]] std::string getResponseHeader(const std::string& name) const override;
 
   /** Returns whether the session and the connection to the host were opened. */
-  [[nodiscard]] bool isConnected() const { return connect_ != nullptr; }
+  [[nodiscard]] bool isConnected() const { return connect_.load() != nullptr; }
 
 private:
   /** Releases every handle of the connection. */
@@ -165,12 +168,13 @@ private:
 
   std::string uri_;
   Url url_;
-  HINTERNET session_ = nullptr;
-  HINTERNET connect_ = nullptr;
-  HINTERNET request_ = nullptr;
+  std::atomic<HINTERNET> session_{ nullptr };
+  std::atomic<HINTERNET> connect_{ nullptr };
+  std::atomic<HINTERNET> request_{ nullptr };
+  std::atomic_bool cancelled_{ false };
 
   /** The status code of the response of the request that is open. */
-  int responseCode_ = 0;
+  std::atomic<int> responseCode_{ 0 };
 };
 
 WinHttpConnection::WinHttpConnection(std::string uri, Url url,
@@ -181,19 +185,19 @@ WinHttpConnection::WinHttpConnection(std::string uri, Url url,
   // of a proxy costs seconds when the network does not answer the configuration protocol, and it is not
   // covered by the timeouts of the session. No credentials are sent either: the media of an http url is
   // public, or it is the application that signs the requests through the properties of the parameters.
-  session_ = ::WinHttpOpen(L"coral/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (session_ == nullptr) {
+  session_.store(::WinHttpOpen(L"coral/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+  if (session_.load() == nullptr) {
     MINILOG_ERROR("failed to open a connection to the media of {}", uri_);
     return;
   }
   const int timeoutMs = static_cast<int>(std::max<int64_t>(parameters.connectTimeoutMs, 0));
-  ::WinHttpSetTimeouts(session_, timeoutMs, timeoutMs, timeoutMs,
+  ::WinHttpSetTimeouts(session_.load(), timeoutMs, timeoutMs, timeoutMs,
     static_cast<int>(std::max<int64_t>(parameters.readTimeoutMs, 0)));
 
-  connect_ = ::WinHttpConnect(session_, url_.host.c_str(),
-    static_cast<INTERNET_PORT>(url_.port), 0);
-  if (connect_ == nullptr) {
+  connect_.store(::WinHttpConnect(session_, url_.host.c_str(),
+    static_cast<INTERNET_PORT>(url_.port), 0));
+  if (connect_.load() == nullptr) {
     MINILOG_ERROR("failed to connect to the host of {}", uri_);
     return;
   }
@@ -203,39 +207,49 @@ WinHttpConnection::~WinHttpConnection() { release(); }
 
 void WinHttpConnection::release() {
   closeRequest();
-  if (connect_ != nullptr) {
-    ::WinHttpCloseHandle(connect_);
-    connect_ = nullptr;
+  const HINTERNET connect = connect_.exchange(nullptr, std::memory_order_acq_rel);
+  if (connect != nullptr) {
+    ::WinHttpCloseHandle(connect);
   }
-  if (session_ != nullptr) {
-    ::WinHttpCloseHandle(session_);
-    session_ = nullptr;
+  const HINTERNET session = session_.exchange(nullptr, std::memory_order_acq_rel);
+  if (session != nullptr) {
+    ::WinHttpCloseHandle(session);
   }
 }
 
 bool WinHttpConnection::openRequest(const long position, const std::string& headers) {
   closeRequest();
-  if (connect_ == nullptr) {
+  const HINTERNET connect = connect_.load(std::memory_order_acquire);
+  if (connect == nullptr || cancelled_.load(std::memory_order_acquire)) {
     return false;
   }
 
-  request_ = ::WinHttpOpenRequest(connect_, L"GET", url_.path.c_str(), nullptr,
+  HINTERNET request = ::WinHttpOpenRequest(connect, L"GET", url_.path.c_str(), nullptr,
     WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, url_.secure ? WINHTTP_FLAG_SECURE : 0);
-  if (request_ == nullptr) {
+  if (request == nullptr) {
     MINILOG_ERROR("failed to create the request of the media of {} at {}", uri_, position);
+    return false;
+  }
+  request_.store(request, std::memory_order_release);
+  if (cancelled_.load(std::memory_order_acquire)) {
+    closeRequest();
     return false;
   }
 
   const std::wstring wideHeaders = toWideString(headers);
-  if (!::WinHttpAddRequestHeaders(request_, wideHeaders.c_str(),
+  if (!::WinHttpAddRequestHeaders(request, wideHeaders.c_str(),
         static_cast<DWORD>(wideHeaders.size()), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
     MINILOG_ERROR("failed to set the headers of the request of the media of {}", uri_);
     closeRequest();
     return false;
   }
+  if (cancelled_.load(std::memory_order_acquire)) {
+    closeRequest();
+    return false;
+  }
 
-  if (!::WinHttpSendRequest(request_, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-      !::WinHttpReceiveResponse(request_, nullptr)) {
+  if (!::WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+      !::WinHttpReceiveResponse(request, nullptr)) {
     MINILOG_ERROR("failed to read the media of {}: the request failed with {}", uri_,
       static_cast<int>(::GetLastError()));
     closeRequest();
@@ -244,24 +258,25 @@ bool WinHttpConnection::openRequest(const long position, const std::string& head
 
   DWORD statusCode = 0;
   DWORD statusCodeSize = sizeof(statusCode);
-  if (!::WinHttpQueryHeaders(request_, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+  if (!::WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusCodeSize, WINHTTP_NO_HEADER_INDEX)) {
     closeRequest();
     return false;
   }
-  responseCode_ = static_cast<int>(statusCode);
+  responseCode_.store(static_cast<int>(statusCode), std::memory_order_release);
   return true;
 }
 
 long WinHttpConnection::read(uint8_t* buffer, const size_t length) {
-  if (request_ == nullptr) {
+  const HINTERNET request = request_.load(std::memory_order_acquire);
+  if (request == nullptr || cancelled_.load(std::memory_order_acquire)) {
     return -1;
   }
   // The strategy of the reads of the base asks for the bytes of the window it fills, which is smaller
   // than the largest reading of the platform API, therefore the length fits its 32 bit length.
   const auto requested = static_cast<DWORD>(std::min(length, MAX_PLATFORM_READ_SIZE));
   DWORD read = 0;
-  if (!::WinHttpReadData(request_, buffer, requested, &read)) {
+  if (!::WinHttpReadData(request, buffer, requested, &read)) {
     MINILOG_ERROR("failed to read the media of {}: {}", uri_, static_cast<int>(::GetLastError()));
     return -1;
   }
@@ -269,15 +284,20 @@ long WinHttpConnection::read(uint8_t* buffer, const size_t length) {
 }
 
 void WinHttpConnection::closeRequest() {
-  if (request_ != nullptr) {
-    ::WinHttpCloseHandle(request_);
-    request_ = nullptr;
+  const HINTERNET request = request_.exchange(nullptr, std::memory_order_acq_rel);
+  if (request != nullptr) {
+    ::WinHttpCloseHandle(request);
   }
-  responseCode_ = 0;
+  responseCode_.store(0, std::memory_order_release);
+}
+
+void WinHttpConnection::cancel() {
+  cancelled_.store(true, std::memory_order_release);
 }
 
 std::string WinHttpConnection::getResponseHeader(const std::string& name) const {
-  if (request_ == nullptr) {
+  const HINTERNET request = request_.load(std::memory_order_acquire);
+  if (request == nullptr) {
     return {};
   }
   const std::wstring wideName = toWideString(name);
@@ -285,13 +305,13 @@ std::string WinHttpConnection::getResponseHeader(const std::string& name) const 
     return {};
   }
   DWORD length = 0;
-  ::WinHttpQueryHeaders(request_, WINHTTP_QUERY_CUSTOM, wideName.c_str(), WINHTTP_NO_OUTPUT_BUFFER,
+  ::WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, wideName.c_str(), WINHTTP_NO_OUTPUT_BUFFER,
     &length, WINHTTP_NO_HEADER_INDEX);
   if (length == 0 || ::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
     return {};
   }
   std::wstring value(length / sizeof(wchar_t), L'\0');
-  if (!::WinHttpQueryHeaders(request_, WINHTTP_QUERY_CUSTOM, wideName.c_str(), value.data(), &length,
+  if (!::WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, wideName.c_str(), value.data(), &length,
         WINHTTP_NO_HEADER_INDEX)) {
     return {};
   }

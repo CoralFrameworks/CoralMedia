@@ -69,3 +69,17 @@ The package's linker names (`libavcodec.so`, `libavcodec.so.63`, ...) are git sy
 reports "is not an ELF library", restore them with `git config core.symlinks true` and
 `git checkout -- frameworks/CoralMedia/third_party/ffmpeg`; `app/CMakeLists.txt` now rejects a
 text-file package at configure time.
+
+## Windows x64 rebuild (2026-12-16)
+
+Rebuilt from FFmpeg 9.1 with `FfmpegBuilder/scripts/build-windows-msys2.sh` to restore the
+LGPL ProRes encoders in the checked-in Windows package:
+
+- Toolchain: MSYS2/MinGW-w64 gcc 16.2, nasm 3.02, MSYS2 make;
+- Configure now enables both `prores` and `prores_ks` (`--enable-encoder=...,prores,prores_ks,...`)
+  and keeps the shared LGPL build;
+- `CoralMedia` selects `prores_ks` for the ProRes export preset, converts the I420/NV12 pipeline
+  frames to the encoder's `yuv422p10le` input with libswscale, and selects the standard (`apcn`)
+  profile when the format carries no ProRes profile;
+- Verified by `AssetExportSessionTest.ExportsAProResPresetWhenAnEncoderIsAvailable` in the Windows
+  FFmpeg build: the MP4 contains the `apcn` sample entry and its ProRes frames decode.

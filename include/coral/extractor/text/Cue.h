@@ -67,6 +67,8 @@ public:
     kSubscript = 8,
     /** Text that is raised above the baseline, usually drawn smaller (SubRip `<sup>`). */
     kSuperscript = 9,
+    /** Whole-cue rendering attributes carried by a run range ({@link #block}). */
+    kBlockStyle = 10,
   };
 
   /** An unset text size, in {@link #TextStyle}. */
@@ -155,6 +157,39 @@ public:
     uint32_t fillColor = 0;
   };
 
+  /** Whole-cue rendering attributes attached to a run range, e.g. from a `::cue(...)` rule. */
+  struct BlockStyle final {
+    /** The alignment, -1 for the cue default, 0 left, 1 centre and 2 right. */
+    int textAlignment = -1;
+    /** Whether the glyphs use the signed-distance-field route. */
+    bool sdf = false;
+    float sdfOutlineWidth = 0.0f;
+    float sdfShadowX = 0.0f;
+    float sdfShadowY = 0.0f;
+    float sdfGlow = 0.0f;
+    uint32_t sdfOutlineColor = 0xFF000000u;
+    uint32_t sdfShadowColor = 0xFF000000u;
+    float sdfPattern = 0.0f;
+    float sdfPatternFrequency = 8.0f;
+    float sdfPatternAngle = 0.0f;
+    float sdfPatternStrength = 0.0f;
+    float sdfFillAlpha = 1.0f;
+    std::string sdfPatternPath;
+
+    bool operator==(const BlockStyle& other) const {
+      return textAlignment == other.textAlignment && sdf == other.sdf &&
+             sdfOutlineWidth == other.sdfOutlineWidth && sdfShadowX == other.sdfShadowX &&
+             sdfShadowY == other.sdfShadowY && sdfGlow == other.sdfGlow &&
+             sdfOutlineColor == other.sdfOutlineColor &&
+             sdfShadowColor == other.sdfShadowColor && sdfPattern == other.sdfPattern &&
+             sdfPatternFrequency == other.sdfPatternFrequency &&
+             sdfPatternAngle == other.sdfPatternAngle &&
+             sdfPatternStrength == other.sdfPatternStrength &&
+             sdfFillAlpha == other.sdfFillAlpha && sdfPatternPath == other.sdfPatternPath;
+    }
+    bool operator!=(const BlockStyle& other) const { return !(*this == other); }
+  };
+
   /** What this span decorates. */
   Type type = Type::kTextStyle;
 
@@ -176,6 +211,9 @@ public:
   /** The mark of a text emphasis span. */
   Emphasis emphasis;
 
+  /** The attributes of a block style span. */
+  BlockStyle block;
+
   /** The voice of a voice span, or the language tag of a language span. */
   std::string text;
 
@@ -190,6 +228,18 @@ bool operator==(const AVCueSpan& lhs, const AVCueSpan& rhs);
 inline bool operator!=(const AVCueSpan& lhs, const AVCueSpan& rhs) {
   return !(lhs == rhs);
 }
+
+/** One CSS class covering a byte range of the text of an {@link AVCue}. */
+struct AVCueClassRange final {
+  std::string name;
+  size_t start = 0;
+  size_t end = 0;
+
+  bool operator==(const AVCueClassRange& other) const {
+    return name == other.name && start == other.start && end == other.end;
+  }
+  bool operator!=(const AVCueClassRange& other) const { return !(*this == other); }
+};
 
 /**
  * The pixels of an image cue, i.e. of a subtitle format that stores a picture rather than text.
@@ -332,6 +382,15 @@ public:
 
   /** The text of the cue, or empty for an image cue. */
   std::string text;
+
+  /** The identifier of the cue (the WebVTT cue identifier), or empty. */
+  std::string id;
+
+  /** The CSS class names carried by the cue markup, in order of first appearance. */
+  std::vector<std::string> classes;
+
+  /** The byte ranges of the cue text covered by each CSS class. */
+  std::vector<AVCueClassRange> classRanges;
 
   /** The styled ranges of {@link #text}, ordered by their start offset. */
   std::vector<AVCueSpan> spans;

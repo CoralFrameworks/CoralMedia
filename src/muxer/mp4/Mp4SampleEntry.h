@@ -49,6 +49,7 @@ enum class Codec : uint8_t {
   kTx3g = 16,
   kWvtt = 17,
   kStpp = 18,
+  kProRes = 19,
 };
 
 [[nodiscard]] Codec codecFor(const MediaFormat& format);

@@ -20,7 +20,9 @@
 #include <coral/datasource/HttpDataSource.h>
 
 #include <cstdint>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -50,7 +52,9 @@ public:
 
   void close() final;
 
-  [[nodiscard]] bool isOpen() const final { return connection_ != nullptr; }
+  void cancel() override;
+
+  [[nodiscard]] bool isOpen() const final { return currentConnection() != nullptr; }
 
   [[nodiscard]] int getResponseCode() const final;
 
@@ -93,6 +97,9 @@ public:
     /** Releases the request that is open, and keeps the connection to the server. Idempotent. */
     virtual void closeRequest() = 0;
 
+    /** Requests cancellation of an in-progress request. Best-effort for the platform. */
+    virtual void cancel() {}
+
     /** Returns the status code of the response of the request that is open, or 0 when none is. */
     [[nodiscard]] virtual int getResponseCode() const = 0;
 
@@ -117,6 +124,8 @@ protected:
   [[nodiscard]] const Parameters& getParameters() const { return parameters_; }
 
 private:
+  [[nodiscard]] std::shared_ptr<Connection> currentConnection() const;
+
   /** Opens the request that reads the media from the given position. */
   bool openRequest(long position);
 
@@ -126,7 +135,9 @@ private:
   /** Releases the request that is open, and keeps the connection to the server. */
   void closeRequest();
 
-  std::unique_ptr<Connection> connection_;
+  std::shared_ptr<Connection> connection_;
+  mutable std::mutex connectionMutex_;
+  std::atomic_bool cancelled_{false};
   Parameters parameters_;
   std::string uri_;
   long length_ = -1;

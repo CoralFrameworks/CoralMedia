@@ -25,6 +25,7 @@
 #include <coral/media/CryptoInfo.h>
 
 #include <cstdint>
+#include <array>
 #include <deque>
 #include <map>
 #include <memory>
@@ -342,14 +343,23 @@ private:
     int64_t durationUs = Definitions::kTimeUnset;
     /** The ISO 639-2/T language of the track, or an empty string. */
     std::string language;
-    /** The clockwise rotation of the video, in degrees. */
-    int rotation = 0;
+  /** The clockwise rotation of the video, in degrees. */
+  int rotation = 0;
+  /** The alternate group of the track; zero means no alternate relationship. */
+  int alternateGroup = 0;
+  /** The track references of the track by MP4 reference type. */
+  std::map<std::string, std::vector<int>> trackReferences;
+    /** A 2D affine track matrix that is not a plain quarter-turn rotation. */
+    std::array<float, 9> transformMatrix{};
+    bool hasTransformMatrix = false;
     /** The track-header volume in the range 0 to 1. */
     float volume = 1.0f;
     /** The largest sample of the track, in bytes. */
     int maxInputSize = 0;
     /** The formats of the sample descriptions of the track. */
     std::vector<SampleDescription> sampleDescriptions;
+    /** The track-level metadata of the `udta` box of the track. */
+    std::vector<std::shared_ptr<Metadata::Entry>> metadata;
     /** Whether at least one sample description is supported. */
     bool supported = false;
     /** The caption track derived from the SEI of a video track, declared with the video track. */
@@ -528,6 +538,11 @@ private:
    * Mirrors {@code AtomParsers.parseTkhd}.
    */
   static void parseTkhd(AVDataBuffer& data, uint64_t offset, uint64_t size, Track& track);
+
+  /**
+   * Parses a {@code tref} box, i.e. the track IDs the track references for each reference type.
+   */
+  static void parseTref(AVDataBuffer& data, uint64_t offset, uint64_t size, Track& track);
 
   /**
    * Parses an {@code edts} box and the {@code elst} box it contains. Mirrors
@@ -712,13 +727,15 @@ private:
    * {@code meta} box with its {@code keys} and {@code ilst} boxes, and the Nero chapter list.
    * Mirrors {@code BoxParser.parseUdta}.
    */
-  void parseUdta(AVDataBuffer& data, uint64_t offset, uint64_t size);
+  void parseUdta(AVDataBuffer& data, uint64_t offset, uint64_t size,
+                 std::vector<std::shared_ptr<Metadata::Entry>>* target = nullptr);
 
   /**
    * Parses the {@code meta} box of {@code udta}, i.e. its {@code keys} and {@code ilst} boxes.
    * Mirrors the {@code meta} handling of {@code BoxParser.parseUdta}.
    */
-  void parseMetaBox(AVDataBuffer& data, uint64_t offset, uint64_t size);
+  void parseMetaBox(AVDataBuffer& data, uint64_t offset, uint64_t size,
+                    std::vector<std::shared_ptr<Metadata::Entry>>* target = nullptr);
 
   /**
    * Parses a {@code keys} box into the identifiers of the items of the {@code ilst} box.
@@ -730,12 +747,14 @@ private:
    * Parses an {@code ilst} box, whose items are keyed by index into the {@code keys} box.
    */
   void parseIlst(AVDataBuffer& data, uint64_t offset, uint64_t size,
-                 const std::vector<std::string>& keys);
+                 const std::vector<std::string>& keys,
+                 std::vector<std::shared_ptr<Metadata::Entry>>* target = nullptr);
 
   /**
    * Parses a {@code chpl} box, i.e. the chapter list of the movie, whose times are in 100 ns units.
    */
-  void parseChpl(AVDataBuffer& data, uint64_t offset, uint64_t size);
+  void parseChpl(AVDataBuffer& data, uint64_t offset, uint64_t size,
+                 std::vector<std::shared_ptr<Metadata::Entry>>* target = nullptr);
 
   /**
    * Parses a top level {@code uuid} box, keeping the XMP data of the registered UUID.

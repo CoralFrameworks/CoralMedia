@@ -33,6 +33,8 @@ struct Hdr10PlusMetadata {
   float targetedDisplayMaximumLuminance = 0.0f;
   float averageMaxRgb = 0.0f;
   float fractionBrightPixels = 0.0f;
+  /** The complete T.35 payload, kept so an encoder can write the original metadata back. */
+  std::vector<uint8_t> rawPayload;
 
   [[nodiscard]] bool isEmpty() const noexcept {
     return !(targetedDisplayMaximumLuminance > 0.0f);
