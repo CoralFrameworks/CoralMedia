@@ -59,6 +59,11 @@ public:
       *planeCount = 1;
       return true;
     }
+    if (const auto rgba = dynamic_cast<RgbaPixelBuffer*>(mBuffer.get()); rgba != nullptr) {
+      planes[0] = { rgba->data(), rgba->width() * 4, rgba->width(), rgba->height() };
+      *planeCount = 1;
+      return true;
+    }
     if (const auto i420 = mBuffer->asI420PixelBuffer(); i420 != nullptr) {
       planes[0] = { writable ? i420->mutableDataY() : const_cast<uint8_t*>(i420->dataY()),
         i420->strideY(), i420->width(), i420->height() };
