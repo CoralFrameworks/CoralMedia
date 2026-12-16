@@ -92,6 +92,17 @@ public:
   virtual void queueInputBuffer(std::shared_ptr<InputBuffer> inputBuffer) = 0;
 
   /**
+   * Gives back an input buffer that was dequeued but will not be queued.
+   *
+   * <p>An encoder with a pooled input slot can use this to make the slot available again without
+   * encoding its current contents. The default does nothing; encoders without a pooled slot may
+   * rely on their input buffer's own lifetime.
+   */
+  virtual void recycleInputBuffer(const std::shared_ptr<InputBuffer>& inputBuffer) {
+    static_cast<void>(inputBuffer);
+  }
+
+  /**
    * Queues an encrypted input buffer together with its CENC metadata. Platform decoders that support
    * protected input decapsulate the sample internally, matching MediaCodec.queueSecureInputBuffer.
    * The default implementation is for decoders that do not expose protected input: it forwards the
@@ -352,4 +363,3 @@ private:
 } // namespace coral
 
 #endif //CORAL_CODEC_MEDIA_CODEC_H
-

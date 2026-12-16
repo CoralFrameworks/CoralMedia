@@ -66,6 +66,7 @@ public:
   std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override;
 
   void queueInputBuffer(std::shared_ptr<AVPixelBuffer> buffer) override;
+  void recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& buffer) override;
 
   std::shared_ptr<AVPacketBuffer> dequeueOutputBuffer() override;
 

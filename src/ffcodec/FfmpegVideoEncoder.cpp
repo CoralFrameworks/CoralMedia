@@ -213,6 +213,14 @@ void FfmpegVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> buffer)
   }
 }
 
+void FfmpegVideoEncoder::recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& buffer) {
+  if (buffer == nullptr) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(pending_lock_);
+  availableInputBuffers.push_back(buffer);
+}
+
 std::shared_ptr<AVPacketBuffer> FfmpegVideoEncoder::dequeueOutputBuffer() {
   std::shared_ptr<AVPacketBuffer> outputBuffer = nullptr;
   std::unique_lock<std::mutex> lock(pending_lock_);

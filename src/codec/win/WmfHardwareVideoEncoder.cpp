@@ -546,6 +546,21 @@ void WmfHardwareVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> in
   queueHardwareTexture(hardware->getNativeTexture(), timeUs);
 }
 
+void WmfHardwareVideoEncoder::recycleInputBuffer(
+    const std::shared_ptr<AVPixelBuffer>& inputBuffer) {
+  const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(inputBuffer);
+  if (hardware == nullptr) {
+    return;
+  }
+  const std::lock_guard<std::mutex> lock(mMutex);
+  for (InputSlot& slot: mInputSlots) {
+    if (slot.texture.Get() == hardware->getNativeTexture()) {
+      slot.inFlight = false;
+      return;
+    }
+  }
+}
+
 std::shared_ptr<AVPacketBuffer> WmfHardwareVideoEncoder::dequeueOutputBuffer() {
   const std::lock_guard<std::mutex> lock(mMutex);
   if (!mConfigured) {
@@ -696,4 +711,3 @@ bool WmfHardwareVideoEncoder::isSupported(const VideoCodecType formatType) {
 }
 
 } // namespace coral
-

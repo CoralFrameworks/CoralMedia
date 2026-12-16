@@ -338,6 +338,12 @@ void WmfVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffe
   }
 }
 
+void WmfVideoEncoder::recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& inputBuffer) {
+  if (inputBuffer != nullptr && inputBuffer == mInputBuffer) {
+    mInputDequeued = false;
+  }
+}
+
 bool WmfVideoEncoder::createFrameSample(const std::shared_ptr<AVPixelBuffer>& frame,
   Microsoft::WRL::ComPtr<IMFSample>& sample,
   const int64_t timeUs) {
