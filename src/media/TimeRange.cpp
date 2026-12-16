@@ -138,7 +138,17 @@ AVTime AVTimeRangeUtils::clampToRange(const AVTime& time, const AVTimeRange& ran
 }
 
 bool AVTimeRangeUtils::rangeContainsTime(const AVTimeRange& range, const AVTime& time) {
-  return range.getStart() <= time && getRangeEnd(range) >= time;
+  // A time range is half-open: its start belongs to it and its end belongs to the next range.
+  if (range.getStart() > time) {
+    return false;
+  }
+  const auto end = getRangeEnd(range);
+  // A range with a positive-infinite duration has no finite end. The status flags of AVTime are not
+  // numeric times, so the generic time comparison must not be used to decide this case.
+  if (end.isPositiveInfinity()) {
+    return true;
+  }
+  return end > time;
 }
 
 bool AVTimeRangeUtils::rangeContainsTimeRange(const AVTimeRange& range, const AVTimeRange& otherRange) {

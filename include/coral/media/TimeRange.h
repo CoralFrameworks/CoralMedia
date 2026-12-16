@@ -209,6 +209,9 @@ public:
 
   /**
    * Indicates whether a time is contained within a time range.
+   *
+   * <p>The range is half-open: the start is included and the end is excluded, as in
+   * `CMTimeRangeContainsTime`.
    */
   static bool rangeContainsTime(const AVTimeRange& range, const AVTime& time);
 
