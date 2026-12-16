@@ -584,6 +584,7 @@ public:
 
   /// video MIME types
   static constexpr auto VIDEO_MP4 = "video/mp4";
+  static constexpr auto VIDEO_QUICKTIME = "video/quicktime";
   static constexpr auto VIDEO_MATROSKA = "video/x-matroska";
   static constexpr auto VIDEO_WEBM = "video/webm";
   static constexpr auto VIDEO_H263 = "video/3gpp";
@@ -842,6 +843,11 @@ public:
    * Returns the available audio MIME types
    */
   static const std::vector<std::string>& audioAvailableMimeTypes();
+
+  /**
+   * Returns the available video MIME types
+   */
+  static const std::vector<std::string>& videoAvailableMimeTypes();
 
 private:
   MimeTypes() = default;

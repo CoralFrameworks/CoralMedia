@@ -323,6 +323,17 @@ const std::vector<MediaFileType>& MediaUtils::audioAvailableFileTypes() {
   return sAudioFileTypes;
 }
 
+const std::vector<MediaFileType>& MediaUtils::videoAvailableFileTypes() {
+  static const std::vector<MediaFileType> sVideoFileTypes = {
+    MediaFileType::kMediaFileTypeMpeg4Video,
+    MediaFileType::kMediaFileTypeH263,
+    MediaFileType::kMediaFileTypeH264,
+    MediaFileType::kMediaFileTypeWebM,
+    MediaFileType::kMediaFileTypeQuickTimeMovie
+  };
+  return sVideoFileTypes;
+}
+
 const std::map<std::string, AudioFormatType>& MediaUtils::availableAudioFormatTypes() {
   static const std::map<std::string, AudioFormatType> sAudioFormatTypes = {
     { MimeTypes::AUDIO_AC3, AudioFormatType::kAudioFormatTypeAC3 },

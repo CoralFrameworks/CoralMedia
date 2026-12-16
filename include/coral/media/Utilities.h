@@ -145,6 +145,11 @@ public:
    */
   static const std::vector<MediaFileType>& audioAvailableFileTypes();
 
+  /**
+   * Returns the available video file types
+   */
+  static const std::vector<MediaFileType>& videoAvailableFileTypes();
+
 private:
   MediaUtils() = default;
   ~MediaUtils() = default;

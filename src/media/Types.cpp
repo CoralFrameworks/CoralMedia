@@ -565,6 +565,19 @@ const std::vector<std::string>& MimeTypes::audioAvailableMimeTypes() {
   return sAudioMimeTypes;
 }
 
+const std::vector<std::string>& MimeTypes::videoAvailableMimeTypes() {
+  static const std::vector<std::string> sVideoMimeTypes = {
+    // Containers the container extractors read.
+    VIDEO_MP4, VIDEO_QUICKTIME, VIDEO_MATROSKA, VIDEO_WEBM,
+    VIDEO_MP2T, VIDEO_PS, VIDEO_MPEG, VIDEO_AVI, VIDEO_FLV, VIDEO_OGG,
+    // Video codec MIME types the decoder factory can decode.
+    VIDEO_H263, VIDEO_H264, VIDEO_H265, VIDEO_AV1, VIDEO_MPEG2,
+    VIDEO_MP4V, VIDEO_MP42, VIDEO_MP43, VIDEO_VP8, VIDEO_VP9,
+    VIDEO_DOLBY_VISION, VIDEO_PRORES
+  };
+  return sVideoMimeTypes;
+}
+
 std::string MimeTypes::getCustomMimeTypeForCodec(const std::string& codec) {
   for (const auto& customMimeType: getCustomMimeTypes()) {
     if (startsWith(codec, customMimeType.codecPrefix)) {
