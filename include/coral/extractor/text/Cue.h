@@ -386,6 +386,9 @@ public:
   /** The identifier of the cue (the WebVTT cue identifier), or empty. */
   std::string id;
 
+  /** The ID of the track the cue came from, or 0 when the caller did not assign one. */
+  int sourceTrackId = 0;
+
   /** The CSS class names carried by the cue markup, in order of first appearance. */
   std::vector<std::string> classes;
 

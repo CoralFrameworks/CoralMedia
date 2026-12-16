@@ -57,7 +57,8 @@ bool operator==(const AVCueBitmap& lhs, const AVCueBitmap& rhs) {
 }
 
 bool operator==(const AVCue& lhs, const AVCue& rhs) {
-  return lhs.text == rhs.text && lhs.id == rhs.id && lhs.classes == rhs.classes &&
+  return lhs.text == rhs.text && lhs.id == rhs.id && lhs.sourceTrackId == rhs.sourceTrackId &&
+         lhs.classes == rhs.classes &&
          lhs.classRanges == rhs.classRanges &&
          lhs.spans == rhs.spans && lhs.bitmap == rhs.bitmap &&
          lhs.textAlignment == rhs.textAlignment &&
@@ -86,6 +87,9 @@ std::string AVCue::toString() const {
   }
   if (!id.empty()) {
     stream << ",id=\"" << id << "\"";
+  }
+  if (sourceTrackId != 0) {
+    stream << ",sourceTrackId=" << sourceTrackId;
   }
   if (!classes.empty()) {
     stream << ",classes=" << classes.size();
