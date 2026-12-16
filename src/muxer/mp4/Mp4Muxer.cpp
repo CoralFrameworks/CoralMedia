@@ -819,6 +819,7 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   }
   const bool audio = isAudioCodec(track.codec);
   const bool text = isTextCodec(track.codec);
+  const bool metadata = isMetadataCodec(track.codec);
   const int64_t priming = primingUs(track);
   const int64_t trackPresentationUs = presentationDurationUs(track, firstPts);
   const int64_t delayUs = firstPts > 0 ? firstPts : 0;
@@ -827,8 +828,8 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   const auto* transformMatrix = track.format->hasTransformMatrix()
                                   ? &track.format->getTransformMatrix()
                                   : nullptr;
-  const int width = audio || text ? 0 : track.format->getWidth();
-  const int height = audio || text ? 0 : track.format->getHeight();
+  const int width = audio || text || metadata ? 0 : track.format->getWidth();
+  const int height = audio || text || metadata ? 0 : track.format->getHeight();
 
   const size_t trak = writer.beginBox("trak");
   writeTkhd(writer, track.id, trackDurationUs, movieTimescale, mMetadata.creationTime(), mMetadata.modificationTime(),
@@ -897,8 +898,8 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   const size_t mdia = writer.beginBox("mdia");
   writeMdhd(writer, track.table.durationTicks(), track.timescale, mMetadata.creationTime(),
           mMetadata.modificationTime(), track.options.language);
-  writeHdlr(writer, audio ? "soun" : text ? "text" : "vide",
-          audio ? "SoundHandler" : text ? "TextHandler" : "VideoHandler");
+  writeHdlr(writer, audio ? "soun" : metadata ? "meta" : text ? "text" : "vide",
+          audio ? "SoundHandler" : metadata ? "MetadataHandler" : text ? "TextHandler" : "VideoHandler");
 
   const size_t minf = writer.beginBox("minf");
   if (audio) {
@@ -906,7 +907,7 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
     writer.u16(0);
     writer.u16(0);
     writer.endBox(smhd);
-  } else if (text) {
+  } else if (text || metadata) {
     const size_t nmhd = writer.beginFullBox("nmhd", 0, 0);
     writer.endBox(nmhd);
   } else {

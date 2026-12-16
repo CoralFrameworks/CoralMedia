@@ -860,6 +860,8 @@ const char* sampleEntryFourcc(const Codec codec, const MediaFormat& format) {
       return "wvtt";
     case Codec::kStpp:
       return "stpp";
+    case Codec::kId3:
+      return "id3 ";
     case Codec::kUnknown:
     default:
       return "";
@@ -958,6 +960,13 @@ void writeTextSampleEntry(BoxWriter& writer, const Codec codec, const char* four
   writer.endBox(entry);
 }
 
+void writeMetadataSampleEntry(BoxWriter& writer, const char* fourcc) {
+  const size_t entry = writer.beginBox(fourcc);
+  writer.zeros(6);
+  writer.u16(1); // data reference index
+  writer.endBox(entry);
+}
+
 void writeAudioSampleEntry(BoxWriter& writer, const char* fourcc, const MediaFormat& format,
         const std::vector<uint8_t>& codecSpecificBox) {
   const size_t entry = writer.beginBox(fourcc);
@@ -1033,6 +1042,9 @@ Codec codecFor(const MediaFormat& format) {
   if (mime == "application/ttml+xml") {
     return Codec::kStpp;
   }
+  if (mime == "application/id3") {
+    return Codec::kId3;
+  }
 
   switch (format.getVideoCodecType()) {
     case VideoCodecType::kVideoCodecTypeH264:
@@ -1091,6 +1103,10 @@ bool isTextCodec(const Codec codec) {
   return isCaptionCodec(codec) || codec == Codec::kTx3g || codec == Codec::kWvtt || codec == Codec::kStpp;
 }
 
+bool isMetadataCodec(const Codec codec) {
+  return codec == Codec::kId3;
+}
+
 bool requiresCodecSpecificData(const Codec codec) {
   return codec == Codec::kH264 || codec == Codec::kHevc || codec == Codec::kAv1 || codec == Codec::kMpeg4 ||
          codec == Codec::kFlac || codec == Codec::kDolbyVision;
@@ -1099,6 +1115,9 @@ bool requiresCodecSpecificData(const Codec codec) {
 int32_t chooseTrackTimescale(const Codec codec, const MediaFormat& format) {
   if (format.getMediaTimeScale() > 0) {
     return format.getMediaTimeScale();
+  }
+  if (isMetadataCodec(codec)) {
+    return 1000;
   }
   if (isAudioCodec(codec)) {
     return format.getSampleRate() > 0 ? format.getSampleRate() : 48000;
@@ -1233,6 +1252,8 @@ void writeSampleEntry(BoxWriter& writer, const Codec codec, const MediaFormat& f
     writeCaptionSampleEntry(writer, fourcc, format);
   } else if (isTextCodec(codec)) {
     writeTextSampleEntry(writer, codec, fourcc, format);
+  } else if (isMetadataCodec(codec)) {
+    writeMetadataSampleEntry(writer, fourcc);
   } else if (isVideoCodec(codec)) {
     writeVisualSampleEntry(writer, fourcc, format, codecSpecificBox);
   } else {

@@ -50,6 +50,7 @@ enum class Codec : uint8_t {
   kWvtt = 17,
   kStpp = 18,
   kProRes = 19,
+  kId3 = 20,
 };
 
 [[nodiscard]] Codec codecFor(const MediaFormat& format);
@@ -60,6 +61,9 @@ enum class Codec : uint8_t {
 
 /** Whether the codec is a text (subtitle) track, written with a `text` handler and `nmhd`. */
 [[nodiscard]] bool isTextCodec(Codec codec);
+
+/** Whether the codec is a timed metadata track, written with the `id3 ` sample entry. */
+[[nodiscard]] bool isMetadataCodec(Codec codec);
 
 /** Whether the codec is a closed caption track, written as a `c608`/`c708` sample entry. */
 [[nodiscard]] bool isCaptionCodec(Codec codec);

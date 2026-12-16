@@ -307,8 +307,9 @@ bool FragmentedMp4Muxer::writeMoov(BoxWriter& writer) {
 bool FragmentedMp4Muxer::writeEmptyTrack(BoxWriter& writer, const Track& track) {
   const bool audio = isAudioCodec(track.codec);
   const bool text = isTextCodec(track.codec);
-  const int width = audio || text ? 0 : track.format->getWidth();
-  const int height = audio || text ? 0 : track.format->getHeight();
+  const bool metadata = isMetadataCodec(track.codec);
+  const int width = audio || text || metadata ? 0 : track.format->getWidth();
+  const int height = audio || text || metadata ? 0 : track.format->getHeight();
   const int rotation = mMetadata.orientation(track.format->getRotation());
   const auto* transformMatrix = track.format->hasTransformMatrix()
                                   ? &track.format->getTransformMatrix()
@@ -346,8 +347,8 @@ bool FragmentedMp4Muxer::writeEmptyTrack(BoxWriter& writer, const Track& track) 
 
   const size_t mdia = writer.beginBox("mdia");
   writeMdhd(writer, 0, track.timescale, mMetadata.creationTime(), mMetadata.modificationTime(), track.options.language);
-  writeHdlr(writer, audio ? "soun" : text ? "text" : "vide",
-          audio ? "SoundHandler" : text ? "TextHandler" : "VideoHandler");
+  writeHdlr(writer, audio ? "soun" : metadata ? "meta" : text ? "text" : "vide",
+          audio ? "SoundHandler" : metadata ? "MetadataHandler" : text ? "TextHandler" : "VideoHandler");
 
   const size_t minf = writer.beginBox("minf");
   if (audio) {
@@ -355,7 +356,7 @@ bool FragmentedMp4Muxer::writeEmptyTrack(BoxWriter& writer, const Track& track) 
     writer.u16(0);
     writer.u16(0);
     writer.endBox(smhd);
-  } else if (text) {
+  } else if (text || metadata) {
     const size_t nmhd = writer.beginFullBox("nmhd", 0, 0);
     writer.endBox(nmhd);
   } else {
@@ -481,6 +482,7 @@ bool FragmentedMp4Muxer::flushFragment() {
               std::min<int64_t>(fragment.table.sampleDurationTicks(i), std::numeric_limits<uint32_t>::max())));
       moof.u32(sample.size);
       const bool sync = isAudioCodec(track.codec) || isTextCodec(track.codec) ||
+                        isMetadataCodec(track.codec) ||
                         (sample.flags & kKeyFrameFlag) != 0;
       moof.u32(sync ? kSyncSampleFlags : kNonSyncSampleFlags);
       if (fragment.hasCompositionOffsets) {

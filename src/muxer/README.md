@@ -19,7 +19,8 @@ The MP4 writer implements the milestones of [docs/DESIGN.md](docs/DESIGN.md):
   (`ec-3`/`dec3`) and raw PCM (`sowt`); Dolby Vision profiles 5/8/9 (`dvcC`/`dvvC`); `colr`,
   `mdcv` and `clli` from `MediaFormat::getColorInfo()`; language, rotation, `tref/cdsc`
   auxiliary-track references, CEA-608/708 caption tracks (`c608`/`c708` sample entries, `clcp`,
-  `cdat` samples), the MP4 text tracks (`tx3g`, `wvtt`, `stpp`), `chpl` chapters and MP4-AT `axte`
+  `cdat` samples), the MP4 text tracks (`tx3g`, `wvtt`, `stpp`), ID3 timed-metadata tracks (`id3 `
+  sample entries), `chpl` chapters and MP4-AT `axte`
   auxiliary tracks (`MuxerOptions::auxiliaryTracksInAxte`). A track derived from another one (e.g.
   captions that the extractor derives from the SEI of a video track) is marked on its `MediaFormat`
   and rejected by `addTrack`, so a remux does not write the same captions twice. A subtitle or
