@@ -36,4 +36,9 @@ MediaMetadataRetriever::create(const std::string& url) {
   return std::make_unique<ExtractorMetadataRetriever>(url);
 }
 
+std::unique_ptr<MediaMetadataRetriever>
+MediaMetadataRetriever::create(const std::string& url, AVDataSourceFactory dataSourceFactory) {
+  return std::make_unique<ExtractorMetadataRetriever>(url, std::move(dataSourceFactory));
+}
+
 } // namespace coral

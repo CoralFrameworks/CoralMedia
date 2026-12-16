@@ -97,6 +97,7 @@ WmfAudioFileWriter::~WmfAudioFileWriter() {
 
 bool WmfAudioFileWriter::isSupportedFileType(const MediaFileType& fileType) {
   return fileType == MediaFileType::kMediaFileTypeMpeg4AAC ||
+         fileType == MediaFileType::kMediaFileTypeM4A ||
          fileType == MediaFileType::kMediaFileTypeWav;
 }
 
@@ -104,6 +105,10 @@ bool WmfAudioFileWriter::convertToContainerType(const MediaFileType& fileType,
   GUID& containerType) {
   switch (fileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC: {
+      containerType = MFTranscodeContainerType_MPEG4;
+      return true;
+    }
+    case MediaFileType::kMediaFileTypeM4A: {
       containerType = MFTranscodeContainerType_MPEG4;
       return true;
     }
@@ -120,6 +125,10 @@ bool WmfAudioFileWriter::convertToContainerType(const MediaFileType& fileType,
 bool WmfAudioFileWriter::convertToEncodedSubtype(const MediaFileType& fileType, GUID& subType) {
   switch (fileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC: {
+      subType = MFAudioFormat_AAC;
+      return true;
+    }
+    case MediaFileType::kMediaFileTypeM4A: {
       subType = MFAudioFormat_AAC;
       return true;
     }

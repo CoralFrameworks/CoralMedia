@@ -49,6 +49,8 @@ public:
 
   int addTrack(const std::shared_ptr<MediaFormat>& format, const TrackOptions& options) override;
 
+  void setPresentationDurationUs(int64_t durationUs) override;
+
   bool writeSample(int trackId, const uint8_t* data, size_t size, const SampleInfo& info) override;
 
   bool addMetadata(const std::shared_ptr<Metadata>& metadata) override;

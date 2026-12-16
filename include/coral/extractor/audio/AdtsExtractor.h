@@ -54,6 +54,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -100,6 +102,7 @@ private:
   bool tracksEnded_ = false;
   long position_ = 0;
   int64_t sampleCount_ = 0;
+  bool skipSamplePayload_ = false;
   int sampleRate_ = -1;
   int channelCount_ = 0;
   int64_t durationUs_ = Definitions::kTimeUnset;

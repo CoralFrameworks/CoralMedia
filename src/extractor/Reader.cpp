@@ -555,6 +555,13 @@ void AVReader::setTrackConsumer(const int id, AVTrackOutput::SampleConsumer cons
   }
 }
 
+void AVReader::setTrackSamplePayloadRequired(const int id, const bool required) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (extractor_ != nullptr) {
+    extractor_->setTrackSamplePayloadRequired(id, required);
+  }
+}
+
 std::string AVReader::getLastError() const {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   return lastError_;

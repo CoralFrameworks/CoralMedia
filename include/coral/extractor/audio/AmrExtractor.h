@@ -55,6 +55,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -94,6 +96,7 @@ private:
   long position_ = 0;
   int64_t currentSampleTimeUs_ = 0;
   int64_t sampleCount_ = 0;
+  bool skipSamplePayload_ = false;
   /** The time that a seek which restarted the stream wants to skip to, or -1. */
   int64_t skipBeforeTimeUs_ = -1;
   std::string sniffFailureReason_;

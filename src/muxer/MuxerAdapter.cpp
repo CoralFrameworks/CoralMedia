@@ -29,6 +29,7 @@ bool containerForFormat(const MuxerFormat format, Container* container) {
   switch (format) {
     case MuxerFormat::kMuxerFormatMpeg4:
     case MuxerFormat::kMuxerFormatQuickTime:
+    case MuxerFormat::kMuxerFormat3Gpp:
       *container = Container::kMp4;
       return true;
     case MuxerFormat::kMuxerFormatWebm:
@@ -71,6 +72,7 @@ public:
     Error error;
     MuxerOptions options = mOptions;
     options.quickTimeMovie = format == MuxerFormat::kMuxerFormatQuickTime;
+    options.ftypBrand = format == MuxerFormat::kMuxerFormat3Gpp ? "3gp4" : std::string{};
     mMuxer = factory->create(url, container, options, &error);
     if (mMuxer == nullptr) {
       MINILOG_ERROR("the native muxer could not open the output: {}", error.message);
@@ -82,13 +84,24 @@ public:
   }
 
   int addTrack(const std::shared_ptr<MediaFormat>& format) override {
+    return addTrackWithId(format, -1);
+  }
+
+  int addTrack(const std::shared_ptr<MediaFormat>& format, const int trackId) override {
+    return addTrackWithId(format, trackId);
+  }
+
+private:
+  int addTrackWithId(const std::shared_ptr<MediaFormat>& format, const int trackId) {
     if (mMuxer == nullptr || mStatus != Status::kMuxerStatusPrepared) {
       return kInvalidTrack;
     }
     TrackOptions options;
+    options.trackId = trackId;
     if (format != nullptr) {
       options.language = format->getLanguage();
       options.enabled = format->isEnabled();
+      options.alternateGroup = format->getAlternateGroup();
     }
     const int track = mMuxer->addTrack(format, options);
     if (track < 0) {
@@ -96,6 +109,13 @@ public:
       mStatus = Status::kMuxerStatusError;
     }
     return track;
+  }
+
+public:
+  void setPresentationDurationUs(const int64_t durationUs) override {
+    if (mMuxer != nullptr) {
+      mMuxer->setPresentationDurationUs(durationUs);
+    }
   }
 
   bool addMetadata(const std::shared_ptr<Metadata>& metadata) {

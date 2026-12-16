@@ -64,8 +64,10 @@ bool needsFragmentScan(const AVReader& reader) {
 
 } // namespace anonymous
 
-ExtractorMetadataRetriever::ExtractorMetadataRetriever(std::string url) noexcept
-  : mUrl(std::move(url)) {
+ExtractorMetadataRetriever::ExtractorMetadataRetriever(std::string url,
+        AVDataSourceFactory dataSourceFactory) noexcept
+    : mUrl(std::move(url)),
+      mDataSourceFactory(std::move(dataSourceFactory)) {
 }
 
 ExtractorMetadataRetriever::~ExtractorMetadataRetriever() {
@@ -122,7 +124,16 @@ bool ExtractorMetadataRetriever::prepareLocked() {
 
   // The media is read with the data source of its scheme, exactly as the player reads it: the asset
   // of the platform, the media of a content provider and a file of the file system are all uris.
-  auto dataSource = std::make_shared<AVDefaultDataSource>();
+  std::shared_ptr<AVDataSource> dataSource;
+  if (mDataSourceFactory) {
+    dataSource = mDataSourceFactory(mUrl);
+    if (dataSource == nullptr) {
+      MINILOG_WARN("the metadata of {} was not read: the data source factory returned nothing", mUrl);
+      return false;
+    }
+  } else {
+    dataSource = std::make_shared<AVDefaultDataSource>();
+  }
   {
     const std::lock_guard<std::mutex> lock(mActiveDataSourceMutex);
     mActiveDataSource = dataSource;

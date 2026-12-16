@@ -237,6 +237,9 @@ AudioFormatType MediaUtils::getDefaultAudioFormatType(const MediaFileType& fileT
   AudioFormatType codecType;
   switch (fileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC:
+    case MediaFileType::kMediaFileTypeM4A:
+    case MediaFileType::kMediaFileTypeM4V:
+    case MediaFileType::kMediaFileType3Gpp:
     case MediaFileType::kMediaFileTypeMpeg4Video:
     case MediaFileType::kMediaFileTypeQuickTimeMovie: {
       codecType = AudioFormatType::kAudioFormatTypeMpeg4AAC;
@@ -285,6 +288,8 @@ VideoCodecType MediaUtils::getDefaultVideoCodecType(const MediaFileType fileType
   auto codecType = VideoCodecType::kVideoCodecTypeInvalid;
   switch (fileType) {
     case MediaFileType::kMediaFileTypeMpeg4Video:
+    case MediaFileType::kMediaFileTypeM4V:
+    case MediaFileType::kMediaFileType3Gpp:
     case MediaFileType::kMediaFileTypeQuickTimeMovie: {
       codecType = VideoCodecType::kVideoCodecTypeH264;
       break;
@@ -303,6 +308,7 @@ VideoCodecType MediaUtils::getDefaultVideoCodecType(const MediaFileType fileType
     }
     case MediaFileType::kMediaFileTypeUnknown:
     case MediaFileType::kMediaFileTypeMpeg4AAC:
+    case MediaFileType::kMediaFileTypeM4A:
     case MediaFileType::kMediaFileTypeFlac:
     case MediaFileType::kMediaFileTypeOpus:
     case MediaFileType::kMediaFileTypeWav:
@@ -316,9 +322,11 @@ VideoCodecType MediaUtils::getDefaultVideoCodecType(const MediaFileType fileType
 const std::vector<MediaFileType>& MediaUtils::audioAvailableFileTypes() {
   static const std::vector<MediaFileType> sAudioFileTypes = {
     MediaFileType::kMediaFileTypeMpeg4AAC,
+    MediaFileType::kMediaFileTypeM4A,
     MediaFileType::kMediaFileTypeFlac,
     MediaFileType::kMediaFileTypeOpus,
     MediaFileType::kMediaFileTypeWav
+    , MediaFileType::kMediaFileType3Gpp
   };
   return sAudioFileTypes;
 }
@@ -326,10 +334,12 @@ const std::vector<MediaFileType>& MediaUtils::audioAvailableFileTypes() {
 const std::vector<MediaFileType>& MediaUtils::videoAvailableFileTypes() {
   static const std::vector<MediaFileType> sVideoFileTypes = {
     MediaFileType::kMediaFileTypeMpeg4Video,
+    MediaFileType::kMediaFileTypeM4V,
     MediaFileType::kMediaFileTypeH263,
     MediaFileType::kMediaFileTypeH264,
     MediaFileType::kMediaFileTypeWebM,
     MediaFileType::kMediaFileTypeQuickTimeMovie
+    , MediaFileType::kMediaFileType3Gpp
   };
   return sVideoFileTypes;
 }

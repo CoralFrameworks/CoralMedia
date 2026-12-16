@@ -214,6 +214,13 @@ MuxerFormat AudioMuxFileWriter::convertToMuxerFormat(const MediaFileType& fileTy
     case MediaFileType::kMediaFileTypeMpeg4Video: {
       return MuxerFormat::kMuxerFormatMpeg4;
     }
+    case MediaFileType::kMediaFileTypeM4A:
+    case MediaFileType::kMediaFileTypeM4V: {
+      return MuxerFormat::kMuxerFormatMpeg4;
+    }
+    case MediaFileType::kMediaFileType3Gpp: {
+      return MuxerFormat::kMuxerFormat3Gpp;
+    }
     case MediaFileType::kMediaFileTypeQuickTimeMovie: {
       return MuxerFormat::kMuxerFormatQuickTime;
     }

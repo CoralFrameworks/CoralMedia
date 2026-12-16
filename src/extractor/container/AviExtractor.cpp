@@ -466,6 +466,14 @@ public:
   /** Returns whether the chunks of the stream are compressed video frames. */
   [[nodiscard]] bool isVideo() const { return video_; }
 
+  /** The extractor track identifier this reader delivers. */
+  [[nodiscard]] int trackId() const {
+    return trackOutput_ != nullptr ? trackOutput_->id() : -1;
+  }
+
+  /** Whether chunks are consumed as references without reading their payload bytes. */
+  void setSkipSamplePayload(const bool skip) { skipSamplePayload_ = skip; }
+
   /**
    * Sets the time that the delivered samples must reach, which a seek uses to skip the samples that
    * precede its target, or -1 when every sample is delivered.
@@ -495,7 +503,11 @@ public:
     // stored after the samples and is not read before the playback starts.
     currentChunkKeyFrame_ = keyFrameChunk || allSamplesAreSyncSamples_
                             || currentChunkIndex_ == 0;
-    currentChunk_ = size > 0 ? std::make_shared<AVBlockBuffer>(size) : nullptr;
+    currentChunk_ = size > 0
+                      ? (skipSamplePayload_
+                           ? std::make_shared<AVBlockBuffer>(0)
+                           : std::make_shared<AVBlockBuffer>(size))
+                      : nullptr;
   }
 
   /** Moves the reader to the sample with the given index, for a seek into the index. */
@@ -515,6 +527,20 @@ public:
    * @return {@code true} when the whole chunk was read, i.e. when it was delivered or dropped.
    */
   bool onChunkData(AVExtractorInput& input) {
+    if (skipSamplePayload_) {
+      if (bytesRemaining_ > 0) {
+        if (!input.setPosition(input.getPosition() + bytesRemaining_, true)) {
+          currentChunkSize_ = 0;
+          bytesRemaining_ = 0;
+          currentChunk_.reset();
+          ++currentChunkIndex_;
+          return true;
+        }
+        bytesRemaining_ = 0;
+      }
+      deliverChunk();
+      return true;
+    }
     const long toRead = std::min<long>(bytesRemaining_, kMaxChunkReadSize);
     if (toRead > 0) {
       const size_t written = static_cast<size_t>(currentChunkSize_) - static_cast<size_t>(bytesRemaining_);
@@ -565,7 +591,7 @@ private:
     }
     skipBeforeTimeUs_ = -1;
     currentChunk_->position(0);
-    currentChunk_->limit(currentChunkSize_);
+    currentChunk_->limit(skipSamplePayload_ ? 0 : currentChunkSize_);
     uint32_t flags = currentChunkKeyFrame_ ? AVSample::kFlagKeyFrame : AVSample::kFlagNone;
     if (!firstSampleDelivered_) {
       flags |= AVSample::kFlagFirstSample;
@@ -593,6 +619,7 @@ private:
   int64_t currentChunkTimestampUs_ = -1;
   int64_t skipBeforeTimeUs_ = -1;
   bool firstSampleDelivered_ = false;
+  bool skipSamplePayload_ = false;
 };
 
 // ==================================================================================================
@@ -1200,6 +1227,16 @@ AVChunkReader* AVAviExtractor::findChunkReader(const uint32_t chunkId) const {
   return nullptr;
 }
 
+void AVAviExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  for (const auto& reader: chunkReaders_) {
+    if (reader != nullptr && reader->trackId() == trackIndex) {
+      reader->setSkipSamplePayload(!required);
+      return;
+    }
+  }
+}
+
 AVExtractor::Result AVAviExtractor::readMoviChunks(AVExtractorInput& input) {
   if (moviEnd_ >= 0 && input.getPosition() >= moviEnd_) {
     // Every chunk of the list was read, which is where the container ends for this extractor: the
@@ -1319,4 +1356,3 @@ bool AVAviExtractor::hasDeliveredSample() const {
 }
 
 } // namespace coral
-

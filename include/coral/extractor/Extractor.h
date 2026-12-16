@@ -539,6 +539,12 @@ public:
   virtual Result read(AVExtractorInput& input) = 0;
 
   /**
+   * Tells the extractor whether the samples of one track need their media payload. An extractor
+   * that can skip it (the MP4 extractor) advances by the sample size without copying the payload.
+   */
+  virtual void setTrackSamplePayloadRequired(int /* trackIndex */, bool /* required */) {}
+
+  /**
    * Called when a seek is requested on the input.
    *
    * <p>The default implementation resets the extractor state with respect to the new position and

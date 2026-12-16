@@ -99,6 +99,8 @@ public:
    */
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   /**
    * Restarts the container at the position of the seek. A position that the {@code idx1} index
    * describes starts at that chunk; a position of zero restarts the header parse.

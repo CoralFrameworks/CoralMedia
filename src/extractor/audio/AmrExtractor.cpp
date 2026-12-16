@@ -177,8 +177,19 @@ AVExtractor::Result AVAmrExtractor::read(AVExtractorInput& input) {
   }
 
   uint8_t frame[kMaxFrameSize];
-  const long read = input.read(frame, 0, static_cast<size_t>(frameSize));
-  position_ = input.getPosition();
+  long read = 0;
+  if (skipSamplePayload_) {
+    if (!input.setPosition(input.getPosition() + frameSize, true)) {
+      position_ = input.getPosition();
+      finish(input);
+      return kResultEndOfInput;
+    }
+    position_ = input.getPosition();
+    read = frameSize;
+  } else {
+    read = input.read(frame, 0, static_cast<size_t>(frameSize));
+    position_ = input.getPosition();
+  }
   if (read != frameSize) {
     // A truncated frame is dropped, there is nothing left to read after it.
     finish(input);
@@ -186,9 +197,11 @@ AVExtractor::Result AVAmrExtractor::read(AVExtractorInput& input) {
   }
 
   auto buffer = std::make_shared<AVBlockBuffer>(static_cast<uint32_t>(frameSize));
-  buffer->put(frame, static_cast<size_t>(frameSize));
+  if (!skipSamplePayload_) {
+    buffer->put(frame, static_cast<size_t>(frameSize));
+  }
   buffer->position(0);
-  buffer->limit(static_cast<size_t>(frameSize));
+  buffer->limit(skipSamplePayload_ ? 0 : static_cast<size_t>(frameSize));
 
   if (skipBeforeTimeUs_ >= 0 && currentSampleTimeUs_ < skipBeforeTimeUs_) {
     // The seek restarted the stream and the requested time was not reached yet. The frame is
@@ -223,6 +236,13 @@ bool AVAmrExtractor::seek(const long position, const int64_t timeUs) {
   // requested time are skipped.
   skipBeforeTimeUs_ = position == 0 && timeUs > 0 ? timeUs : -1;
   return true;
+}
+
+void AVAmrExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 void AVAmrExtractor::finish(AVExtractorInput& input) {

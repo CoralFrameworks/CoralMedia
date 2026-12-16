@@ -337,6 +337,36 @@ AVExtractor::Result AVWavExtractor::read(AVExtractorInput& input) {
     }
   }
   const long readStartPosition = position_;
+  if (skipSamplePayload_) {
+    size_t usable = toRead;
+    if (format_.blockAlign > 0) {
+      usable -= usable % static_cast<size_t>(format_.blockAlign);
+    }
+    if (usable == 0) {
+      // A frame that would cross the read boundary cannot be delivered as a reference; move past
+      // it so the next read starts at the next block.
+      if (!input.setPosition(readStartPosition + static_cast<long>(toRead), true)) {
+        position_ = input.getPosition();
+        return kResultEndOfInput;
+      }
+      position_ = input.getPosition();
+      return kResultContinue;
+    }
+    if (!input.setPosition(readStartPosition + static_cast<long>(usable), true)) {
+      position_ = input.getPosition();
+      return kResultEndOfInput;
+    }
+    totalBytesRead_ += static_cast<long>(usable);
+    position_ = input.getPosition();
+    const int64_t timeUs = format_.byteRate > 0
+                             ? static_cast<int64_t>((readStartPosition - dataStartPosition_) *
+                                                    AVUtil::kMicrosPerSecond / format_.byteRate)
+                             : Definitions::kTimeUnset;
+    AVSample sample(0, timeUs, AVSample::kFlagKeyFrame,
+      std::make_shared<AVBlockBuffer>(0));
+    trackOutput_->sample(sample);
+    return kResultContinue;
+  }
   const long read = input.read(scratch_, toRead);
   if (read == kEndOfInput) {
     position_ = input.getPosition();
@@ -386,6 +416,13 @@ bool AVWavExtractor::seek(const long position, const int64_t timeUs) {
   // Apart from the restart, the extractor is stateless with respect to the position: the reader
   // sets the position of the input, and the samples are read from there.
   return true;
+}
+
+void AVWavExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 } // namespace coral

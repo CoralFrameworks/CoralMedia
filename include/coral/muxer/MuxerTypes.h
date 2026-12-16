@@ -106,6 +106,8 @@ using SegmentCallback = std::function<void(SegmentType, const uint8_t*, size_t)>
 struct MuxerOptions {
   /** Write a QuickTime movie (`qt  ` ftyp brand) instead of an ISO MP4. */
   bool quickTimeMovie = false;
+  /** The `ftyp` major brand, or empty for the default ISO MP4 brand. */
+  std::string ftypBrand;
   /**
    * Write the `moov` box before `mdat` so a player can start before the file is complete. Seekable
    * outputs relocate the buffered `mdat`; non-seekable outputs spool it to a temporary file.

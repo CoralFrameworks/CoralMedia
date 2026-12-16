@@ -131,6 +131,12 @@ int FragmentedMp4Muxer::addTrack(const std::shared_ptr<MediaFormat>& format, con
   return mTracks.back().id;
 }
 
+void FragmentedMp4Muxer::setPresentationDurationUs(const int64_t durationUs) {
+  if (durationUs >= 0) {
+    mOptions.presentationDurationUs = durationUs;
+  }
+}
+
 bool FragmentedMp4Muxer::writeSample(const int trackId, const uint8_t* data, const size_t size,
         const SampleInfo& info) {
   if (mStatus != Status::kWriting) {
@@ -248,7 +254,7 @@ bool FragmentedMp4Muxer::writeHeader() {
   }
 
   BoxWriter ftyp;
-  writeFtyp(ftyp, mOptions.quickTimeMovie);
+  writeFtyp(ftyp, mOptions.quickTimeMovie, mOptions.ftypBrand);
   BoxWriter moov;
   if (!writeMoov(moov)) {
     return false;
@@ -319,27 +325,55 @@ bool FragmentedMp4Muxer::writeEmptyTrack(BoxWriter& writer, const Track& track) 
           rotation, track.options.alternateGroup, track.options.enabled, audio, width, height,
           transformMatrix);
 
-  if (track.options.auxiliary) {
-    int referencedTrackId = -1;
-    for (const auto& other: mTracks) {
-      if (other.id != track.id && !other.options.auxiliary && isVideoCodec(other.codec)) {
-        referencedTrackId = other.id;
-        break;
-      }
+  {
+    std::map<std::string, std::vector<int>> references;
+    if (track.format != nullptr) {
+      references = track.format->getTrackReferences();
     }
-    if (referencedTrackId < 0) {
+    if (track.options.auxiliary) {
+      int referencedTrackId = -1;
       for (const auto& other: mTracks) {
-        if (other.id != track.id && !other.options.auxiliary) {
+        if (other.id != track.id && !other.options.auxiliary && isVideoCodec(other.codec)) {
           referencedTrackId = other.id;
           break;
         }
       }
+      if (referencedTrackId < 0) {
+        for (const auto& other: mTracks) {
+          if (other.id != track.id && !other.options.auxiliary) {
+            referencedTrackId = other.id;
+            break;
+          }
+        }
+      }
+      if (referencedTrackId >= 0) {
+        auto& ids = references["cdsc"];
+        if (std::find(ids.begin(), ids.end(), referencedTrackId) == ids.end()) {
+          ids.push_back(referencedTrackId);
+        }
+      }
     }
-    if (referencedTrackId >= 0) {
+    bool hasReference = false;
+    for (const auto& [type, ids]: references) {
+      if (type.size() == 4 && !ids.empty()) {
+        hasReference = true;
+        break;
+      }
+    }
+    if (hasReference) {
       const size_t tref = writer.beginBox("tref");
-      const size_t cdsc = writer.beginBox("cdsc");
-      writer.u32(static_cast<uint32_t>(referencedTrackId));
-      writer.endBox(cdsc);
+      for (const auto& [type, ids]: references) {
+        if (type.size() != 4 || ids.empty()) {
+          continue;
+        }
+        const size_t box = writer.beginBox(type.c_str());
+        for (const int id: ids) {
+          if (id > 0) {
+            writer.u32(static_cast<uint32_t>(id));
+          }
+        }
+        writer.endBox(box);
+      }
       writer.endBox(tref);
     }
   }

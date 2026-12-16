@@ -48,7 +48,8 @@ class AVReader;
  */
 class ExtractorMetadataRetriever final : public MediaMetadataRetriever {
 public:
-  explicit ExtractorMetadataRetriever(std::string url) noexcept;
+  explicit ExtractorMetadataRetriever(std::string url,
+    AVDataSourceFactory dataSourceFactory = {}) noexcept;
 
   ~ExtractorMetadataRetriever() override;
 
@@ -76,6 +77,7 @@ private:
   void releaseLocked();
 
   std::string mUrl;
+  AVDataSourceFactory mDataSourceFactory;
   std::shared_ptr<AVDataSource> mDataSource;
   std::shared_ptr<AVDataSource> mActiveDataSource;
   mutable std::mutex mActiveDataSourceMutex;

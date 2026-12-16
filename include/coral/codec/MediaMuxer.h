@@ -108,6 +108,20 @@ public:
   virtual const char* getName() const = 0;
 
   /**
+   * Adds a track with a caller-selected container track id. A muxer that cannot honor the id
+   * falls back to {@link addTrack(format)}.
+   */
+  virtual int addTrack(const std::shared_ptr<MediaFormat>& format, int trackId) {
+    (void)trackId;
+    return addTrack(format);
+  }
+
+  /** Updates the movie presentation duration before the muxer is completed. */
+  virtual void setPresentationDurationUs(int64_t durationUs) {
+    (void)durationUs;
+  }
+
+  /**
    * Indicates whether the muxer is started
    */
   [[nodiscard]] bool isStarted() const {

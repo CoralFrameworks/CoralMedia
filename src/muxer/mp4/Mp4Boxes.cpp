@@ -130,12 +130,22 @@ void writeMatrix(BoxWriter& writer, const std::array<float, 9>& matrix) {
   }
 }
 
-void writeFtyp(BoxWriter& writer, const bool quickTime) {
+void writeFtyp(BoxWriter& writer, const bool quickTime, const std::string& brand) {
   const size_t box = writer.beginBox("ftyp");
   if (quickTime) {
     writer.fourcc("qt  ");
     writer.u32(0x00000200);
     writer.fourcc("qt  ");
+    writer.endBox(box);
+    return;
+  }
+  if (!brand.empty()) {
+    writer.fourcc(brand.c_str());
+    writer.u32(0x00000200);
+    writer.fourcc(brand.c_str());
+    writer.fourcc("isom");
+    writer.fourcc("iso2");
+    writer.fourcc("mp41");
     writer.endBox(box);
     return;
   }

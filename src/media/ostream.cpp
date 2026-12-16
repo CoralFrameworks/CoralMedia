@@ -97,6 +97,15 @@ const char* convertToText<MediaFileType>(const MediaFileType fileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC: {
       return "aac";
     }
+    case MediaFileType::kMediaFileTypeM4A: {
+      return "m4a";
+    }
+    case MediaFileType::kMediaFileTypeM4V: {
+      return "m4v";
+    }
+    case MediaFileType::kMediaFileType3Gpp: {
+      return "3gp";
+    }
     case MediaFileType::kMediaFileTypeMpeg4Video: {
       return "mp4";
     }

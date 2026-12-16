@@ -100,6 +100,8 @@ public:
    */
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   /**
    * Resets the parser and moves the sample readers to the requested time, so that the next
    * {@link #read} resumes at the position the reader set on the input. The counterpart of
@@ -347,6 +349,8 @@ private:
   int rotation = 0;
   /** The alternate group of the track; zero means no alternate relationship. */
   int alternateGroup = 0;
+  /** Whether the track-header enabled flag says the track is enabled by default. */
+  bool enabled = true;
   /** The track references of the track by MP4 reference type. */
   std::map<std::string, std::vector<int>> trackReferences;
     /** A 2D affine track matrix that is not a plain quarter-turn rotation. */
@@ -398,6 +402,10 @@ private:
     uint64_t nextSampleIndex = 0;
     /** The samples of the movie fragments that were not delivered yet. */
     std::deque<FragmentSample> fragments;
+    /** Whether this track delivers references without reading its sample payloads. */
+    bool skipSamplePayload = false;
+    /** The presentation ranges of the movie fragments observed for the track. */
+    std::vector<MediaFragment> fragmentRanges;
     /** Per-sample CENC metadata of a non-fragmented sample table. */
     std::vector<std::shared_ptr<CryptoInfo>> sampleCryptos;
 

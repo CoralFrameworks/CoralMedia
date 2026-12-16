@@ -49,6 +49,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -126,6 +128,7 @@ private:
   long totalBytesRead_ = 0;
   int64_t durationUs_ = Definitions::kTimeUnset;
   bool trackEnded_ = false;
+  bool skipSamplePayload_ = false;
   std::string sniffFailureReason_;
   std::shared_ptr<AVTrackOutput> trackOutput_;
   /** The output, kept so that an accurate seek map can be declared once the header was parsed. */

@@ -301,6 +301,9 @@ public:
    */
   void setTrackConsumer(int id, AVTrackOutput::SampleConsumer consumer);
 
+  /** Requests that the samples of a track omit their media payload when the extractor can. */
+  void setTrackSamplePayloadRequired(int id, bool required);
+
   /**
    * Returns the underlying data source.
    */

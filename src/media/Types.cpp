@@ -136,6 +136,7 @@ int FileTypes::inferFileTypeFromUrl(const std::string& url) {
   } else if (endsWith(filename, EXTENSION_MP3)) {
     return MP3;
   } else if (endsWith(filename, EXTENSION_MP4) ||
+             endsWith(filename, EXTENSION_3GP) ||
              startsWith(filename, EXTENSION_PREFIX_M4,
                filename.length() -
                (strlen(EXTENSION_PREFIX_M4) + 1)) ||

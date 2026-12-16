@@ -70,6 +70,12 @@ enum class MediaFileType : int32_t {
   kMediaFileTypeWebM = 7,
   //!< A type constant for a QuickTime movie file (.mov)
   kMediaFileTypeQuickTimeMovie = 8,
+  //!< A type constant for an MPEG-4 audio file (.m4a)
+  kMediaFileTypeM4A = 9,
+  //!< A type constant for an MPEG-4 video file (.m4v)
+  kMediaFileTypeM4V = 10,
+  //!< A type constant for a 3GPP media file (.3gp)
+  kMediaFileType3Gpp = 11,
 };
 
 enum class MediaCharacteristic : int8_t {
@@ -479,6 +485,7 @@ private:
   static constexpr auto EXTENSION_OPUS = ".opus";
   static constexpr auto EXTENSION_MP3 = ".mp3";
   static constexpr auto EXTENSION_MP4 = ".mp4";
+  static constexpr auto EXTENSION_3GP = ".3gp";
   static constexpr auto EXTENSION_PREFIX_M4 = ".m4";
   static constexpr auto EXTENSION_PREFIX_MP4 = ".mp4";
   static constexpr auto EXTENSION_PREFIX_CMF = ".cmf";

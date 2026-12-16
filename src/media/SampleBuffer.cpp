@@ -35,6 +35,7 @@ const std::shared_ptr<AVBlockBuffer>& AVSampleBuffer::init(const int64_t timeUs,
 
 void AVSampleBuffer::clear() {
   AVFrameBuffer::clear();
+  format.reset();
   if (buffer != nullptr) {
     buffer->clear();
   }

@@ -25,6 +25,8 @@
 
 namespace coral {
 
+class MediaFormat;
+
 /**
  * The audio sample buffer.
  */
@@ -52,6 +54,15 @@ public:
 
   void setMediaType(const MediaType type) {
     mediaType = type;
+  }
+
+  /** The media format of the sample, e.g. compressed video/audio configuration, or null. */
+  [[nodiscard]] const std::shared_ptr<MediaFormat>& getFormat() const {
+    return format;
+  }
+
+  void setFormat(const std::shared_ptr<MediaFormat>& newFormat) {
+    format = newFormat;
   }
 
   void setConfiguration(const AudioConfiguration config) {
@@ -128,6 +139,7 @@ private:
   Owner<AVSampleBuffer> *owner;
   AudioConfiguration configuration;
   MediaType mediaType = MediaType::kMediaTypeInvalid;
+  std::shared_ptr<MediaFormat> format;
   std::shared_ptr<AVBlockBuffer> buffer;
   std::shared_ptr<void> mKeepAlive;
 };

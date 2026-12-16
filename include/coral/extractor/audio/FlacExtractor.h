@@ -54,6 +54,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -120,6 +122,7 @@ private:
   bool hasStreamInfo_ = false;
   bool formatPublished_ = false;
   bool trackEnded_ = false;
+  bool skipSamplePayload_ = false;
   bool seekMapPublished_ = false;
   StreamInfo streamInfo_;
   /** The metadata that the blocks of the stream declared, or null. */

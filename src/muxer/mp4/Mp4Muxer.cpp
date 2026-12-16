@@ -170,7 +170,7 @@ std::unique_ptr<Mp4Muxer> Mp4Muxer::create(std::unique_ptr<MuxerOutput> output,
 
 bool Mp4Muxer::writeFileHeader(std::string* error) {
   BoxWriter ftyp;
-  writeFtyp(ftyp, mOptions.quickTimeMovie);
+  writeFtyp(ftyp, mOptions.quickTimeMovie, mOptions.ftypBrand);
   if (!writeBytes(ftyp.data().data(), ftyp.size())) {
     *error = "cannot write the ftyp box";
     return false;
@@ -280,6 +280,12 @@ int Mp4Muxer::addTrack(const std::shared_ptr<MediaFormat>& format, const TrackOp
   }
   mTracks.push_back(std::move(track));
   return mTracks.back().id;
+}
+
+void Mp4Muxer::setPresentationDurationUs(const int64_t durationUs) {
+  if (durationUs >= 0) {
+    mOptions.presentationDurationUs = durationUs;
+  }
 }
 
 bool Mp4Muxer::writeSample(const int trackId, const uint8_t* data, const size_t size, const SampleInfo& info) {
@@ -836,29 +842,57 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
           rotation, track.options.alternateGroup, track.options.enabled, audio, width, height,
           transformMatrix);
 
-  if (track.options.auxiliary) {
+  {
+    std::map<std::string, std::vector<int>> references;
+    if (track.format != nullptr) {
+      references = track.format->getTrackReferences();
+    }
+    if (track.options.auxiliary) {
     // An auxiliary track describes a primary track. Prefer the first primary video track, and fall
     // back to the first primary track of any kind.
-    int referencedTrackId = -1;
-    for (const auto& other: mTracks) {
-      if (other.id != track.id && !other.options.auxiliary && isVideoCodec(other.codec)) {
-        referencedTrackId = other.id;
-        break;
-      }
-    }
-    if (referencedTrackId < 0) {
+      int referencedTrackId = -1;
       for (const auto& other: mTracks) {
-        if (other.id != track.id && !other.options.auxiliary) {
+        if (other.id != track.id && !other.options.auxiliary && isVideoCodec(other.codec)) {
           referencedTrackId = other.id;
           break;
         }
       }
+      if (referencedTrackId < 0) {
+        for (const auto& other: mTracks) {
+          if (other.id != track.id && !other.options.auxiliary) {
+            referencedTrackId = other.id;
+            break;
+          }
+        }
+      }
+      if (referencedTrackId >= 0) {
+        auto& ids = references["cdsc"];
+        if (std::find(ids.begin(), ids.end(), referencedTrackId) == ids.end()) {
+          ids.push_back(referencedTrackId);
+        }
+      }
     }
-    if (referencedTrackId >= 0) {
+    bool hasReference = false;
+    for (const auto& [type, ids]: references) {
+      if (type.size() == 4 && !ids.empty()) {
+        hasReference = true;
+        break;
+      }
+    }
+    if (hasReference) {
       const size_t tref = writer.beginBox("tref");
-      const size_t cdsc = writer.beginBox("cdsc");
-      writer.u32(static_cast<uint32_t>(referencedTrackId));
-      writer.endBox(cdsc);
+      for (const auto& [type, ids]: references) {
+        if (type.size() != 4 || ids.empty()) {
+          continue;
+        }
+        const size_t box = writer.beginBox(type.c_str());
+        for (const int id: ids) {
+          if (id > 0) {
+            writer.u32(static_cast<uint32_t>(id));
+          }
+        }
+        writer.endBox(box);
+      }
       writer.endBox(tref);
     }
   }
@@ -867,7 +901,9 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   // decoded sample (a delay), earlier than it (a negative start), or when the codec held samples
   // before its first output packet (AAC priming). The last case has firstPts == 0 but a positive
   // `priming`, and without the edit the film presents the priming and runs long.
-  if (firstPts != 0 || priming > 0) {
+  const bool presentationTrimmed = mOptions.presentationDurationUs > 0 &&
+    trackPresentationUs < std::max<int64_t>(0, track.table.durationUs() - priming);
+  if (firstPts != 0 || priming > 0 || presentationTrimmed) {
     const size_t edts = writer.beginBox("edts");
     const size_t elst = writer.beginFullBox("elst", 1, 0);
     if (firstPts > 0) {

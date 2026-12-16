@@ -21,8 +21,12 @@
 
 #include <memory>
 #include <string>
+#include <functional>
 
 namespace coral {
+
+class AVDataSource;
+using AVDataSourceFactory = std::function<std::shared_ptr<AVDataSource>(const std::string& uri)>;
 
 /**
  * MediaMetadataRetriever class provides a unified interface for retrieving
@@ -39,6 +43,13 @@ public:
   virtual ~MediaMetadataRetriever();
 
   static std::unique_ptr<MediaMetadataRetriever> create(const std::string& url);
+
+  /**
+   * Creates a retriever that reads the media through @p dataSourceFactory, which is how a custom
+   * URL scheme or resource loader supplies the bytes to metadata inspection as well as to readers.
+   */
+  static std::unique_ptr<MediaMetadataRetriever> create(const std::string& url,
+    AVDataSourceFactory dataSourceFactory);
 
   /**
    * Cancels loading remote media metadata if needed

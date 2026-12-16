@@ -92,6 +92,7 @@ DarwinAudioFileWriter::~DarwinAudioFileWriter() {
 
 bool DarwinAudioFileWriter::isSupportedFileType(const MediaFileType& fileType) {
   return fileType == MediaFileType::kMediaFileTypeMpeg4AAC ||
+         fileType == MediaFileType::kMediaFileTypeM4A ||
          fileType == MediaFileType::kMediaFileTypeFlac ||
          fileType == MediaFileType::kMediaFileTypeWav;
 }
@@ -100,6 +101,10 @@ bool DarwinAudioFileWriter::convertToFileType(const MediaFileType& fileType,
   AudioFileTypeID& fileTypeId) {
   switch (fileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC: {
+      fileTypeId = kAudioFileM4AType;
+      return true;
+    }
+    case MediaFileType::kMediaFileTypeM4A: {
       fileTypeId = kAudioFileM4AType;
       return true;
     }
@@ -129,6 +134,11 @@ void DarwinAudioFileWriter::createFileFormat(AudioStreamBasicDescription& format
   const auto channelCount = static_cast<int>(getChannelCount());
   switch (mFileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC: {
+      format = darwin::makeCompressedFormat(AudioFormatType::kAudioFormatTypeMpeg4AAC, sampleRate,
+        channelCount);
+      break;
+    }
+    case MediaFileType::kMediaFileTypeM4A: {
       format = darwin::makeCompressedFormat(AudioFormatType::kAudioFormatTypeMpeg4AAC, sampleRate,
         channelCount);
       break;

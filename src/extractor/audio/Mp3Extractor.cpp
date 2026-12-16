@@ -463,6 +463,22 @@ AVExtractor::Result AVMp3Extractor::read(AVExtractorInput& input) {
     return kResultEndOfInput;
   }
 
+  const bool firstFrame = firstFramePosition_ < 0;
+  if (skipSamplePayload_ && !firstFrame) {
+    if (!input.setPosition(frame.startPosition + frame.frameSize, true)) {
+      position_ = input.getPosition();
+      return kResultEndOfInput;
+    }
+    position_ = input.getPosition();
+    const int64_t timeUs = constBitrate_ ? constantBitrateTimeUs(frame.startPosition)
+                                         : frameTimeUs(frameIndex_);
+    uint32_t flags = AVSample::kFlagKeyFrame;
+    AVSample sample(0, timeUs, flags, std::make_shared<AVBlockBuffer>(0));
+    trackOutput_->sample(sample);
+    ++frameIndex_;
+    return kResultContinue;
+  }
+
   const long read = input.read(scratch_, static_cast<size_t>(frame.frameSize));
   position_ = input.getPosition();
   if (read == kEndOfInput || read < 4) {
@@ -477,7 +493,6 @@ AVExtractor::Result AVMp3Extractor::read(AVExtractorInput& input) {
     return kResultContinue;
   }
 
-  const bool firstFrame = firstFramePosition_ < 0;
   if (firstFrame) {
     firstFramePosition_ = frame.startPosition;
     if (readVbrSeeker(scratch_, frame)) {
@@ -531,6 +546,13 @@ bool AVMp3Extractor::seek(long position, int64_t timeUs) {
   static_cast<void>(timeUs);
   // The extractor is stateless with respect to the position, the reader sets the input position.
   return true;
+}
+
+void AVMp3Extractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 } // namespace coral

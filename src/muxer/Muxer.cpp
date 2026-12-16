@@ -25,6 +25,11 @@ bool Muxer::writeSample(const int trackId, const std::shared_ptr<AVPacketBuffer>
   }
   SampleInfo info;
   info.presentationTimeUs = packet->timeUs();
+  if (packet->durationUs() > 0) {
+    // A subtitle/metadata adaptor can declare how long a sample lasts when the container has no
+    // following sample to derive it from.
+    info.durationUs = packet->durationUs();
+  }
   if (packet->isKeyFrame()) {
     info.flags |= static_cast<uint32_t>(SampleFlag::kKeyFrame);
   }

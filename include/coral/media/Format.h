@@ -46,6 +46,12 @@ struct CleanAperture {
   double verticalOffset = 0.0;
 };
 
+/** The presentation range of one movie fragment, in microseconds. */
+struct MediaFragment {
+  int64_t startUs = 0;
+  int64_t durationUs = 0;
+};
+
 /**
  * Encapsulates the information describing the format of media data, be it audio or video,
  * as well as optional feature metadata.
@@ -171,6 +177,15 @@ public:
   [[nodiscard]] int64_t getOverallDurationHintUs() const { return mOverallDurationHintUs; }
 
   void setOverallDurationHintUs(const int64_t value) { mOverallDurationHintUs = value; }
+
+  /** The movie fragments the extractor has observed for this track. */
+  [[nodiscard]] const std::vector<MediaFragment>& getFragments() const {
+    return mFragments;
+  }
+
+  void setFragments(std::vector<MediaFragment> fragments) {
+    mFragments = std::move(fragments);
+  }
 
   /**
    * The total size of the stored samples of the track in bytes, or 0 when the container cannot
@@ -531,6 +546,7 @@ private:
 
   /** The overall duration hint in microseconds, or kTimeUnset when unknown. */
   int64_t mOverallDurationHintUs = Definitions::kTimeUnset;
+  std::vector<MediaFragment> mFragments;
 
   /** The total size of the stored samples of the track in bytes. */
   int64_t mTotalSampleDataLength = 0;

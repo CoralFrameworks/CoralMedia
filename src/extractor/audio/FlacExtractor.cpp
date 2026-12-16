@@ -383,6 +383,30 @@ AVExtractor::Result AVFlacExtractor::read(AVExtractorInput& input) {
   if (remaining > 0 && remaining < toRead) {
     toRead = static_cast<int>(remaining);
   }
+  if (skipSamplePayload_) {
+    const long frameStart = input.getPosition();
+    if (!input.setPosition(frameStart + toRead, true)) {
+      position_ = input.getPosition();
+      if (!trackEnded_) {
+        trackOutput_->endTrack();
+        trackEnded_ = true;
+      }
+      return kResultEndOfInput;
+    }
+    const int64_t timeUs = streamInfo_.sampleRate > 0
+                             ? samplesRead_ * AVUtil::kMicrosPerSecond / streamInfo_.sampleRate
+                             : Definitions::kTimeUnset;
+    samplesRead_ += samplesInFrame;
+    ++frameIndex_;
+    uint32_t flags = AVSample::kFlagKeyFrame;
+    if (frameIndex_ == 1) {
+      flags |= AVSample::kFlagFirstSample;
+    }
+    AVSample sample(0, timeUs, flags, std::make_shared<AVBlockBuffer>(0));
+    trackOutput_->sample(sample);
+    position_ = input.getPosition();
+    return kResultContinue;
+  }
   const long read = input.read(scratch_, static_cast<size_t>(toRead));
   if (read == kEndOfInput) {
     position_ = input.getPosition();
@@ -421,6 +445,13 @@ bool AVFlacExtractor::seek(long position, int64_t timeUs) {
   static_cast<void>(timeUs);
   // The extractor is stateless with respect to the position, the reader sets the input position.
   return true;
+}
+
+void AVFlacExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 } // namespace coral

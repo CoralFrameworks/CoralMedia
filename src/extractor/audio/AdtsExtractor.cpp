@@ -292,6 +292,30 @@ AVExtractor::Result AVAdtsExtractor::read(AVExtractorInput& input) {
     return kResultEndOfInput;
   }
 
+  if (skipSamplePayload_) {
+    if (!formatPublished_) {
+      sampleRate_ = header.getSampleRate();
+      channelCount_ = header.channelConfig;
+      trackOutput_->format(buildFormat(header));
+      formatPublished_ = true;
+    }
+    if (!input.setPosition(framePosition + header.getFrameLength(), true)) {
+      position_ = input.getPosition();
+      return kResultEndOfInput;
+    }
+    position_ = input.getPosition();
+    const int64_t timeUs = sampleRate_ > 0
+                             ? sampleCount_ * AVUtil::kMicrosPerSecond / sampleRate_
+                             : Definitions::kTimeUnset;
+    sampleCount_ += header.getSamplesPerFrame();
+    AVSample sample(0, timeUs,
+      AVSample::kFlagKeyFrame | (timeUs == 0 ? AVSample::kFlagFirstSample
+                                             : AVSample::kFlagNone),
+      std::make_shared<AVBlockBuffer>(0));
+    trackOutput_->sample(sample);
+    return kResultContinue;
+  }
+
   const long read = input.read(scratch_, static_cast<size_t>(header.getFrameLength()));
   if (read == kEndOfInput) {
     position_ = input.getPosition();
@@ -346,6 +370,13 @@ bool AVAdtsExtractor::seek(long position, int64_t timeUs) {
   static_cast<void>(timeUs);
   // The extractor is stateless with respect to the position, the reader sets the input position.
   return true;
+}
+
+void AVAdtsExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 } // namespace coral

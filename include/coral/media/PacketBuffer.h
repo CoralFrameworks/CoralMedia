@@ -83,6 +83,8 @@ protected:
 
   /** The time at which the sample should be presented. */
   int64_t presentationTimeUs;
+  /** The presentation duration of the sample, in microseconds; zero when unknown. */
+  int64_t durationUs_ = 0;
 
   /**
    * Supplemental data related to the buffer, if {@link hasSupplementalData()} returns true. If
@@ -201,6 +203,14 @@ public:
     presentationTimeUs = timeUs;
   }
 
+  [[nodiscard]] int64_t durationUs() const {
+    return durationUs_;
+  }
+
+  void durationUs(const int64_t durationUs) {
+    durationUs_ = durationUs;
+  }
+
   /**
    * Sets the new streamIndex to the buffer
    */
@@ -266,6 +276,7 @@ public:
     mFormat.reset();
     formatChanged = false;
     waitingForKeys = false;
+    durationUs_ = 0;
   }
 
   [[nodiscard]] bool isDiscard() const override {

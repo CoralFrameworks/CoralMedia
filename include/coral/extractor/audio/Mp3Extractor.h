@@ -56,6 +56,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -165,6 +167,7 @@ private:
   AVMpegAudioHeader header_;
   long position_ = 0;
   int64_t frameIndex_ = 0;
+  bool skipSamplePayload_ = false;
   long streamStartPosition_ = 0;
   long firstFramePosition_ = -1;
   long dataEndPosition_ = -1;

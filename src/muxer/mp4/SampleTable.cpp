@@ -129,19 +129,31 @@ int64_t SampleTable::sampleDurationTicks(const size_t index) const {
 }
 
 int64_t SampleTable::durationTicks() const {
-  int64_t duration = 0;
-  for (size_t i = 0; i < mSamples.size(); ++i) {
-    duration += sampleDurationTicks(i);
+  if (mSamples.empty()) {
+    return 0;
   }
-  return duration;
+  int64_t firstTicks = std::numeric_limits<int64_t>::max();
+  int64_t endTicks = std::numeric_limits<int64_t>::min();
+  for (size_t i = 0; i < mSamples.size(); ++i) {
+    const int64_t startTicks = scaleUs(mSamples[i].presentationTimeUs);
+    firstTicks = std::min(firstTicks, startTicks);
+    endTicks = std::max(endTicks, startTicks + sampleDurationTicks(i));
+  }
+  return std::max<int64_t>(0, endTicks - firstTicks);
 }
 
 int64_t SampleTable::durationUs() const {
-  int64_t duration = 0;
-  for (const auto& sample: mSamples) {
-    duration += std::max<int64_t>(0, sample.durationUs);
+  if (mSamples.empty()) {
+    return 0;
   }
-  return duration;
+  int64_t firstPresentationUs = std::numeric_limits<int64_t>::max();
+  int64_t endPresentationUs = std::numeric_limits<int64_t>::min();
+  for (const auto& sample: mSamples) {
+    firstPresentationUs = std::min(firstPresentationUs, sample.presentationTimeUs);
+    endPresentationUs = std::max(endPresentationUs,
+      sample.presentationTimeUs + std::max<int64_t>(0, sample.durationUs));
+  }
+  return std::max<int64_t>(0, endPresentationUs - firstPresentationUs);
 }
 
 bool SampleTable::allKeyFrames() const {

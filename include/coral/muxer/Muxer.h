@@ -66,6 +66,16 @@ public:
   virtual int addTrack(const std::shared_ptr<MediaFormat>& format,
     const TrackOptions& options = {}) = 0;
 
+  /**
+   * Updates the presentation duration of the movie before it is completed.
+   *
+   * A writer can learn the end of its writing session after the muxer was created. Containers that
+   * do not carry a movie-level presentation duration ignore this.
+   */
+  virtual void setPresentationDurationUs(int64_t durationUs) {
+    (void)durationUs;
+  }
+
   /** Writes one encoded sample. */
   virtual bool writeSample(int trackId, const uint8_t* data, size_t size,
     const SampleInfo& info) = 0;

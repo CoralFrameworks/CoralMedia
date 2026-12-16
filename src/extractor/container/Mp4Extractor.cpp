@@ -1081,6 +1081,10 @@ void AVMp4Extractor::parseTkhd(AVDataBuffer& data, const uint64_t offset, const 
     return;
   }
   const uint32_t version = loadUInt32(data, offset) >> 24;
+  const uint32_t flags = loadUInt32(data, offset) & 0x00FFFFFF;
+  // Bit 0 of the track-header flags is track_enabled: the default track of an alternate group has
+  // it set, and alternate tracks that are not selected by default do not.
+  track.enabled = (flags & 0x000001) != 0;
   uint64_t cursor = offset + 4;
   cursor += version == 1 ? 16 : 8; // creation time and modification time
   if (cursor + 24 > end) {
@@ -2962,6 +2966,8 @@ void AVMp4Extractor::parseMoof(AVDataBuffer& data, const uint64_t offset, const 
 void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
                                const uint64_t moofStartPosition) {
   const uint64_t end = offset + size;
+  int64_t fragmentStartUs = Definitions::kTimeUnset;
+  int64_t fragmentEndUs = Definitions::kTimeUnset;
 
   // The track fragment header declares the track, the defaults of its runs and the base position of
   // its samples.
@@ -3266,6 +3272,15 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
             // The samples that the edit list trims are skipped, their bytes still count.
             if (composedTicks >= editStart) {
               track->fragments.push_back(sample);
+              const auto sampleDurationUs = AVUtil::scaleToUs(duration, track->timescale);
+              if (fragmentStartUs == Definitions::kTimeUnset ||
+                  sample.timeUs < fragmentStartUs) {
+                fragmentStartUs = sample.timeUs;
+              }
+              const auto sampleEndUs = sample.timeUs + sampleDurationUs;
+              if (fragmentEndUs == Definitions::kTimeUnset || sampleEndUs > fragmentEndUs) {
+                fragmentEndUs = sampleEndUs;
+              }
             }
             if (size > static_cast<uint32_t>(track->maxInputSize)) {
               track->maxInputSize = static_cast<int>(size);
@@ -3281,6 +3296,24 @@ void AVMp4Extractor::parseTraf(AVDataBuffer& data, const uint64_t offset, const 
       break;
     }
     cursor = box.nextOffset;
+  }
+
+  if (fragmentStartUs != Definitions::kTimeUnset && fragmentEndUs > fragmentStartUs) {
+    const MediaFragment fragment{ fragmentStartUs, fragmentEndUs - fragmentStartUs };
+    if (track->fragmentRanges.empty() ||
+        track->fragmentRanges.back().startUs != fragment.startUs ||
+        track->fragmentRanges.back().durationUs != fragment.durationUs) {
+      track->fragmentRanges.push_back(fragment);
+      const auto descriptionIndex = track->publishedDescriptionIndex;
+      if (descriptionIndex > 0 && descriptionIndex <= track->sampleDescriptions.size() &&
+          track->sampleDescriptions[descriptionIndex - 1].supported) {
+        track->publishedFormat = buildFormat(
+          *track, track->sampleDescriptions[descriptionIndex - 1]);
+        if (track->output != nullptr) {
+          track->output->format(track->publishedFormat);
+        }
+      }
+    }
   }
 
   track->fragmentDecodeTime = decodeTime;
@@ -3548,6 +3581,10 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
   }
   format->setTrackId(static_cast<int>(track.trackId));
   format->setAlternateGroup(track.alternateGroup);
+  format->setEnabled(track.enabled);
+  format->setSelectionFlags(track.enabled
+    ? MediaSelectionFlags::kMediaSelectionDefault
+    : MediaSelectionFlags::kMediaSelectionFlagNone);
   format->setTrackReferences(track.trackReferences);
   format->setDurationUs(track.durationUs);
   int64_t totalSampleDataLength = 0;
@@ -3568,6 +3605,7 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
     [](const SampleDescription& candidate) { return candidate.encrypted; }));
   format->setCanContainFragments(fragmented_);
   format->setContainsFragments(fragmented_ && containsFragments_);
+  format->setFragments(track.fragmentRanges);
   if (movieOverallDurationHintUs_ != Definitions::kTimeUnset) {
     format->setOverallDurationHintUs(movieOverallDurationHintUs_);
   }
@@ -3939,6 +3977,21 @@ bool AVMp4Extractor::readSample(AVExtractorInput& input) {
     }
 
     publishFormat(*best, best->currentDescriptionIndex);
+    if (best->skipSamplePayload) {
+      if (!input.setPosition(
+            static_cast<long>(bestOffset + best->currentSampleSize), true)) {
+        endOfInput_ = true;
+        return false;
+      }
+      const int64_t sampleTimeUs = trimmedByEditList ? 0 : best->currentSampleTimeUs;
+      if (best->output != nullptr) {
+        AVSample sample(best->index, sampleTimeUs, sampleFlags,
+          std::make_shared<AVBlockBuffer>(0), best->currentCryptoInfo);
+        best->output->sample(sample);
+      }
+      advanceSample(*best);
+      return true;
+    }
     auto buffer = std::make_shared<AVBlockBuffer>(best->currentSampleSize);
     if (!input.readFully(buffer->array(), 0, best->currentSampleSize)) {
       endOfInput_ = true;
@@ -3997,6 +4050,16 @@ bool AVMp4Extractor::readSample(AVExtractorInput& input) {
       best->output->sample(sample);
     }    advanceSample(*best);
     return true;
+  }
+}
+
+void AVMp4Extractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  for (Track& track: tracks_) {
+    if (track.index == trackIndex) {
+      track.skipSamplePayload = !required;
+      return;
+    }
   }
 }
 
