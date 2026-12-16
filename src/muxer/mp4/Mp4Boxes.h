@@ -48,7 +48,7 @@ void writeMatrix(BoxWriter& writer, int rotation);
 /** Writes an explicit 3x3 transformation matrix in MP4 [a b u c d v x y w] order. */
 void writeMatrix(BoxWriter& writer, const std::array<float, 9>& matrix);
 
-void writeFtyp(BoxWriter& writer);
+void writeFtyp(BoxWriter& writer, bool quickTime = false);
 
 void writeMvhd(BoxWriter& writer, int64_t durationUs, int64_t movieTimescale, int nextTrackId, int64_t creationTime,
         int64_t modificationTime);

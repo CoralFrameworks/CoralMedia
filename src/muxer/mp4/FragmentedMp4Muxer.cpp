@@ -248,7 +248,7 @@ bool FragmentedMp4Muxer::writeHeader() {
   }
 
   BoxWriter ftyp;
-  writeFtyp(ftyp);
+  writeFtyp(ftyp, mOptions.quickTimeMovie);
   if (!writeBytes(ftyp.data().data(), ftyp.size())) {
     return fail("cannot write the ftyp box");
   }

@@ -200,6 +200,7 @@ bool AudioMuxFileWriter::supportAudioEncoding(const AudioFormatType& codecType) 
 
 bool AudioMuxFileWriter::isMuxerFormatSupported(const MuxerFormat& format) {
   if (format == MuxerFormat::kMuxerFormatMpeg4 ||
+      format == MuxerFormat::kMuxerFormatQuickTime ||
       format == MuxerFormat::kMuxerFormatWebm ||
       format == MuxerFormat::kMuxerFormat3Gpp) {
     return true;
@@ -212,6 +213,9 @@ MuxerFormat AudioMuxFileWriter::convertToMuxerFormat(const MediaFileType& fileTy
     case MediaFileType::kMediaFileTypeMpeg4AAC:
     case MediaFileType::kMediaFileTypeMpeg4Video: {
       return MuxerFormat::kMuxerFormatMpeg4;
+    }
+    case MediaFileType::kMediaFileTypeQuickTimeMovie: {
+      return MuxerFormat::kMuxerFormatQuickTime;
     }
     case MediaFileType::kMediaFileTypeH263: {
       return MuxerFormat::kMuxerFormatH263;

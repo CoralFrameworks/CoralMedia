@@ -118,6 +118,9 @@ const char* convertToText<MediaFileType>(const MediaFileType fileType) {
     case MediaFileType::kMediaFileTypeWebM: {
       return "webm";
     }
+    case MediaFileType::kMediaFileTypeQuickTimeMovie: {
+      return "mov";
+    }
     default:
       return "unknown";
   }

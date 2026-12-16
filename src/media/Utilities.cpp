@@ -237,7 +237,8 @@ AudioFormatType MediaUtils::getDefaultAudioFormatType(const MediaFileType& fileT
   AudioFormatType codecType;
   switch (fileType) {
     case MediaFileType::kMediaFileTypeMpeg4AAC:
-    case MediaFileType::kMediaFileTypeMpeg4Video: {
+    case MediaFileType::kMediaFileTypeMpeg4Video:
+    case MediaFileType::kMediaFileTypeQuickTimeMovie: {
       codecType = AudioFormatType::kAudioFormatTypeMpeg4AAC;
       break;
     }
@@ -283,7 +284,8 @@ MediaUtils::convertToVideoCodecType(const std::string& mimeType) {
 VideoCodecType MediaUtils::getDefaultVideoCodecType(const MediaFileType fileType) {
   auto codecType = VideoCodecType::kVideoCodecTypeInvalid;
   switch (fileType) {
-    case MediaFileType::kMediaFileTypeMpeg4Video: {
+    case MediaFileType::kMediaFileTypeMpeg4Video:
+    case MediaFileType::kMediaFileTypeQuickTimeMovie: {
       codecType = VideoCodecType::kVideoCodecTypeH264;
       break;
     }

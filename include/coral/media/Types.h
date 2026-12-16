@@ -68,6 +68,8 @@ enum class MediaFileType : int32_t {
   kMediaFileTypeWav = 6,
   //!< A type constant for webm media file
   kMediaFileTypeWebM = 7,
+  //!< A type constant for a QuickTime movie file (.mov)
+  kMediaFileTypeQuickTimeMovie = 8,
 };
 
 enum class MediaCharacteristic : int8_t {

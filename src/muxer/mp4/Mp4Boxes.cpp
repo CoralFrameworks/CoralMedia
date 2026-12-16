@@ -130,8 +130,15 @@ void writeMatrix(BoxWriter& writer, const std::array<float, 9>& matrix) {
   }
 }
 
-void writeFtyp(BoxWriter& writer) {
+void writeFtyp(BoxWriter& writer, const bool quickTime) {
   const size_t box = writer.beginBox("ftyp");
+  if (quickTime) {
+    writer.fourcc("qt  ");
+    writer.u32(0x00000200);
+    writer.fourcc("qt  ");
+    writer.endBox(box);
+    return;
+  }
   writer.fourcc("isom");
   writer.u32(0x00000200);
   writer.fourcc("isom");

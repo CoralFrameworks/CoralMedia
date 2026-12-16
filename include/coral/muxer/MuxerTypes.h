@@ -92,6 +92,8 @@ struct TrackOptions {
  * streaming configuration sets `fragmentDurationUs` and `fastStart`.
  */
 struct MuxerOptions {
+  /** Write a QuickTime movie (`qt  ` ftyp brand) instead of an ISO MP4. */
+  bool quickTimeMovie = false;
   /**
    * Write the `moov` box before `mdat` so a player can start before the file is complete. Seekable
    * outputs relocate the buffered `mdat`; non-seekable outputs spool it to a temporary file.

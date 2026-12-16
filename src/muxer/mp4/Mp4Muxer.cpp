@@ -170,7 +170,7 @@ std::unique_ptr<Mp4Muxer> Mp4Muxer::create(std::unique_ptr<MuxerOutput> output,
 
 bool Mp4Muxer::writeFileHeader(std::string* error) {
   BoxWriter ftyp;
-  writeFtyp(ftyp);
+  writeFtyp(ftyp, mOptions.quickTimeMovie);
   if (!writeBytes(ftyp.data().data(), ftyp.size())) {
     *error = "cannot write the ftyp box";
     return false;

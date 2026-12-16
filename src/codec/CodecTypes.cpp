@@ -49,6 +49,9 @@ const char* convertToText<MuxerFormat>(const MuxerFormat format) {
     case MuxerFormat::kMuxerFormatMpeg4: {
       return "mp4";
     }
+    case MuxerFormat::kMuxerFormatQuickTime: {
+      return "mov";
+    }
     case MuxerFormat::kMuxerFormatWebm: {
       return "webm";
     }

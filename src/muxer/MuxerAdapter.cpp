@@ -28,6 +28,7 @@ namespace {
 bool containerForFormat(const MuxerFormat format, Container* container) {
   switch (format) {
     case MuxerFormat::kMuxerFormatMpeg4:
+    case MuxerFormat::kMuxerFormatQuickTime:
       *container = Container::kMp4;
       return true;
     case MuxerFormat::kMuxerFormatWebm:
@@ -68,7 +69,9 @@ public:
       return false;
     }
     Error error;
-    mMuxer = factory->create(url, container, mOptions, &error);
+    MuxerOptions options = mOptions;
+    options.quickTimeMovie = format == MuxerFormat::kMuxerFormatQuickTime;
+    mMuxer = factory->create(url, container, options, &error);
     if (mMuxer == nullptr) {
       MINILOG_ERROR("the native muxer could not open the output: {}", error.message);
       mStatus = Status::kMuxerStatusError;
