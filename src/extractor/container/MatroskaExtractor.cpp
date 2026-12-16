@@ -616,6 +616,27 @@ bool AVMatroskaExtractor::takeElement(AVExtractorInput& input, const long size,
   return false;
 }
 
+bool AVMatroskaExtractor::takeBlockElement(AVExtractorInput& input, const long size,
+    AVDataBuffer& target, const bool skipPayload) const {
+  if (!skipPayload || size <= 0) {
+    return takeElement(input, size, target);
+  }
+  const long start = input.getPosition();
+  const size_t prefix = std::min<size_t>(static_cast<size_t>(size), 16u);
+  target.ensureCapacity(static_cast<size_t>(size));
+  if (!input.readFully(target, prefix)) {
+    target.reset(0);
+    return false;
+  }
+  std::memset(target.array() + prefix, 0, static_cast<size_t>(size) - prefix);
+  target.setLimit(static_cast<size_t>(size));
+  if (!input.setPosition(start + size, true)) {
+    target.reset(0);
+    return false;
+  }
+  return true;
+}
+
 long AVMatroskaExtractor::parentFrameEnd() const {
   return elementFrames_.size() > 1 ? elementFrames_[elementFrames_.size() - 2].second : inputEnd_;
 }
@@ -810,6 +831,16 @@ AVExtractor::Result AVMatroskaExtractor::read(AVExtractorInput& input) {
     return kResultContinue;
   }
   return result;
+}
+
+void AVMatroskaExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  for (Track& track: tracks_) {
+    if (track.id == trackIndex) {
+      track.skipSamplePayload = !required;
+      return;
+    }
+  }
 }
 
 bool AVMatroskaExtractor::seek(const long position, const int64_t timeUs) {
@@ -2535,9 +2566,11 @@ AVExtractor::Result AVMatroskaExtractor::readBlockGroup(AVExtractorInput& input)
 
   AVDataBuffer* block = nullptr;
   if (blockSize > 0) {
-    if (blockSize <= kMaxElementSize && takeElement(input, static_cast<long>(blockSize), element_)) {
+    const bool skipPayload = track != nullptr && track->skipSamplePayload;
+    if (blockSize <= kMaxElementSize &&
+        takeBlockElement(input, static_cast<long>(blockSize), element_, skipPayload)) {
       block = &element_;
-    } else if (takeElement(input, static_cast<long>(blockSize), blockData_)) {
+    } else if (takeBlockElement(input, static_cast<long>(blockSize), blockData_, skipPayload)) {
       block = &blockData_;
     }
   }
@@ -2583,12 +2616,14 @@ AVExtractor::Result AVMatroskaExtractor::readBlockGroup(AVExtractorInput& input)
     blockFrameCount_ = 1;
     blockContentStart_ = 0;
     blockFrameSizes_.clear();
+    blockSkipPayload_ = track != nullptr && track->skipSamplePayload;
     if (parseBlockData()) {
       currentTrack_ = track;
       deliverBlock();
     }
     currentBlock_ = nullptr;
     currentTrack_ = nullptr;
+    blockSkipPayload_ = false;
   }
   popElementFrame();
   return result;
@@ -2598,9 +2633,10 @@ AVExtractor::Result AVMatroskaExtractor::readBlock(AVExtractorInput& input, cons
   const long size = currentElementEnd() - input.getPosition();
   AVDataBuffer* buffer = nullptr;
   if (size > 0) {
-    if (size <= kMaxElementSize && takeElement(input, size, element_)) {
+    if (size <= kMaxElementSize &&
+        takeBlockElement(input, size, element_, track.skipSamplePayload)) {
       buffer = &element_;
-    } else if (takeElement(input, size, blockData_)) {
+    } else if (takeBlockElement(input, size, blockData_, track.skipSamplePayload)) {
       buffer = &blockData_;
     } else {
       phase_ = Phase::kSkipContent;
@@ -2615,6 +2651,7 @@ AVExtractor::Result AVMatroskaExtractor::readBlock(AVExtractorInput& input, cons
   blockContentStart_ = 0;
   blockFrameSizes_.clear();
   blockDurationTicks_ = -1;
+  blockSkipPayload_ = track.skipSamplePayload;
 
   if (buffer != nullptr && parseBlockData()) {
     currentTrack_ = const_cast<Track*>(&track);
@@ -2622,6 +2659,7 @@ AVExtractor::Result AVMatroskaExtractor::readBlock(AVExtractorInput& input, cons
   }
   currentBlock_ = nullptr;
   currentTrack_ = nullptr;
+  blockSkipPayload_ = false;
   return advanceElement(input) ? kResultContinue : kResultEndOfInput;
 }
 
@@ -2641,6 +2679,16 @@ bool AVMatroskaExtractor::parseBlockData() {
   const uint8_t flags = data.readUnsignedByte();
   blockKeyFrame_ = blockKeyFrame_ || (flags & 0x80) != 0;
   const int lacing = (flags >> 1) & 0x03;
+
+  if (blockSkipPayload_) {
+    // A reference sample only needs the block header: the lacing and frame payload can stay
+    // unread. The whole block is represented by one reference sample.
+    blockFrameCount_ = 1;
+    blockFrameSizes_.clear();
+    blockFrameSizes_.push_back(data.remaining());
+    blockContentStart_ = data.position();
+    return true;
+  }
 
   if (lacing != kLacingNone) {
     if (data.remaining() < 1) {
@@ -2811,7 +2859,8 @@ void AVMatroskaExtractor::deliverFrame(const size_t frameOffset, const size_t fr
                             track.mimeType == MimeTypes::APPLICATION_SUBRIP ||
                             track.mimeType == MimeTypes::TEXT_SSA ||
                             track.mimeType == MimeTypes::APPLICATION_TTML;
-  if (track.isSubtitle && textSubtitle && !isValidUtf8(frame, frameSize)) {
+  if (!track.skipSamplePayload && track.isSubtitle && textSubtitle &&
+      !isValidUtf8(frame, frameSize)) {
     // A text subtitle payload that is not valid UTF-8 is dropped. PGS/VobSub/DVBSub are binary
     // pictures and must reach their parsers byte for byte.
     return;
@@ -2838,9 +2887,11 @@ void AVMatroskaExtractor::deliverFrame(const size_t frameOffset, const size_t fr
   }
   track.lastDurationUs = durationUs;
 
-  auto buffer = track.isSubtitle
-                  ? buildSubtitleSample(frame, frameSize, durationUs, track)
-                  : toAnnexB(frame, frameSize, track);
+  auto buffer = track.skipSamplePayload
+                  ? std::make_shared<AVBlockBuffer>(0)
+                  : (track.isSubtitle
+                       ? buildSubtitleSample(frame, frameSize, durationUs, track)
+                       : toAnnexB(frame, frameSize, track));
   uint32_t flags = blockKeyFrame_ ? AVSample::kFlagKeyFrame : AVSample::kFlagNone;
   if (!track.hasFirstSample) {
     flags |= AVSample::kFlagFirstSample;

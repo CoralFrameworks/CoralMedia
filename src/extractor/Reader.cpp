@@ -228,7 +228,7 @@ AVReader::AVReader(std::shared_ptr<AVDataSource> dataSource,
   output_ = std::make_shared<AVReaderOutput>([this](const int id) {
     std::lock_guard<std::mutex> lock(consumersMutex_);
     const auto it = consumers_.find(id);
-    return it == consumers_.end() ? AVTrackOutput::SampleConsumer() : it->second;
+    return it == consumers_.end() ? defaultConsumer_ : it->second;
   });
 }
 
@@ -560,6 +560,11 @@ void AVReader::setTrackSamplePayloadRequired(const int id, const bool required) 
   if (extractor_ != nullptr) {
     extractor_->setTrackSamplePayloadRequired(id, required);
   }
+}
+
+void AVReader::setDefaultTrackConsumer(AVTrackOutput::SampleConsumer consumer) {
+  std::lock_guard<std::mutex> lock(consumersMutex_);
+  defaultConsumer_ = std::move(consumer);
 }
 
 std::string AVReader::getLastError() const {

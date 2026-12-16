@@ -1160,6 +1160,9 @@ public:
     return readPayload(input);
   }
 
+  /** Sets whether payload pages are consumed as reference samples without reading their bodies. */
+  void setSkipSamplePayload(const bool skip) { skipSamplePayload_ = skip; }
+
   /**
    * Moves the reader to the position of a seek. The counterpart of {@code StreamReader.seek}.
    *
@@ -1339,6 +1342,9 @@ private:
    * otherwise observe no sample at all.
    */
   AVExtractor::Result readPayload(AVExtractorInput& input) {
+    if (skipSamplePayload_) {
+      return readPayloadReference(input);
+    }
     const long callStartPosition = input.getPosition();
     long scanned = 0;
     while (true) {
@@ -1391,6 +1397,43 @@ private:
     trackOutput_->sample(sample);
   }
 
+  /** Skips one Ogg page body and delivers a reference sample for the page's granule range. */
+  AVExtractor::Result readPayloadReference(AVExtractorInput& input) {
+    AVOggPageHeader header;
+    if (!header.skipToNextPage(input) || !header.populate(input)) {
+      return finish();
+    }
+    const long pageStartPosition = input.getPosition();
+    if (seekMap_ != nullptr) {
+      seekMap_->onPage(pageStartPosition, currentGranule_, header);
+    }
+    const int64_t granule = header.granulePosition();
+    const long pageEnd = pageStartPosition + header.headerSize() + header.bodySize();
+    if (!input.setPosition(pageEnd, true)) {
+      return finish();
+    }
+    if (granule >= 0) {
+      deliverReferenceSample(convertGranuleToTime(currentGranule_));
+      currentGranule_ = granule;
+    }
+    return AVExtractor::kResultContinue;
+  }
+
+  /** Delivers an empty sample with the timing and flags of a reference sample. */
+  void deliverReferenceSample(const int64_t timeUs) {
+    if (trackOutput_ == nullptr) {
+      return;
+    }
+    uint32_t flags = AVSample::kFlagKeyFrame;
+    if (!firstSampleDelivered_) {
+      flags |= AVSample::kFlagFirstSample;
+      firstSampleDelivered_ = true;
+    }
+    AVSample sample(trackOutput_->id(), timeUs, flags,
+      std::make_shared<AVBlockBuffer>(0));
+    trackOutput_->sample(sample);
+  }
+
   /**
    * Reports the end of the stream: the duration of the container is published, the track is ended,
    * and a further read reports the end of the input.
@@ -1435,6 +1478,7 @@ private:
   bool firstSampleDelivered_ = false;
   /** Whether a header of the bitstream could not be parsed. */
   bool error_ = false;
+  bool skipSamplePayload_ = false;
 };
 
 namespace {
@@ -2063,6 +2107,9 @@ AVExtractor::Result AVOggExtractor::read(AVExtractorInput& input) {
     streamReader_->init(output_, std::move(trackOutput));
     streamReaderInitialized_ = true;
   }
+  if (streamReader_ != nullptr) {
+    streamReader_->setSkipSamplePayload(skipSamplePayload_);
+  }
   const Result result = streamReader_ != nullptr ? streamReader_->read(input)
                                                  : kResultEndOfInput;
   position_ = input.getPosition();
@@ -2078,5 +2125,14 @@ bool AVOggExtractor::seek(const long position, const int64_t timeUs) {
   return streamReader_->seek(position, timeUs);
 }
 
-} // namespace coral
+void AVOggExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+    if (streamReader_ != nullptr) {
+      streamReader_->setSkipSamplePayload(skipSamplePayload_);
+    }
+  }
+}
 
+} // namespace coral

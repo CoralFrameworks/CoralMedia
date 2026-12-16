@@ -72,6 +72,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -95,6 +97,7 @@ private:
   bool initialized_ = false;
   bool ended_ = false;
   bool trackEnded_ = false;
+  bool skipSamplePayload_ = false;
   long position_ = 0;
   std::vector<uint8_t> data_;
   std::shared_ptr<AVTrackOutput> trackOutput_;

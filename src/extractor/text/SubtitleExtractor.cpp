@@ -212,7 +212,28 @@ AVSubtitleExtractor::Result AVSubtitleExtractor::read(AVExtractorInput& input) {
     return kResultEndOfInput;
   }
   std::vector<uint8_t> data;
-  if (!readDocument(input, data)) {
+  bool readOk = true;
+  if (skipSamplePayload_) {
+    // The document is one sample. Only the prefix that identifies its format is needed; the rest
+    // of the file is skipped when the output asks for a reference rather than the payload.
+    uint8_t chunk[16 * 1024];
+    const long length = input.getLength();
+    while (data.size() < kDetectionLimit) {
+      const size_t want = std::min(sizeof(chunk), kDetectionLimit - data.size());
+      const long read = input.read(chunk, 0, want);
+      if (read == kEndOfInput || read <= 0) {
+        break;
+      }
+      data.insert(data.end(), chunk, chunk + read);
+      if (length > 0 && data.size() >= static_cast<size_t>(length)) {
+        break;
+      }
+    }
+    readOk = !data.empty();
+  } else {
+    readOk = readDocument(input, data);
+  }
+  if (!readOk) {
     sniffFailureReason_ = "the document could not be read";
     trackOutput_->endTrack();
     delivered_ = true;
@@ -235,7 +256,13 @@ AVSubtitleExtractor::Result AVSubtitleExtractor::read(AVExtractorInput& input) {
   format->setRoleFlags(kRoleFlagSubtitle);
   trackOutput_->format(format);
 
-  auto buffer = std::make_shared<AVBlockBuffer>(data.data(), static_cast<uint32_t>(data.size()));
+  auto buffer = std::make_shared<AVBlockBuffer>(
+    skipSamplePayload_ ? 0 : static_cast<uint32_t>(data.size()));
+  if (!skipSamplePayload_) {
+    buffer->put(data.data(), data.size());
+    buffer->position(0);
+    buffer->limit(data.size());
+  }
   AVSample sample(0, 0,
                   static_cast<uint32_t>(AVSample::kFlagKeyFrame | AVSample::kFlagFirstSample |
                                         AVSample::kFlagLastSample),
@@ -262,6 +289,13 @@ bool AVSubtitleExtractor::seek(long position, int64_t timeUs) {
     delivered_ = false;
   }
   return true;
+}
+
+void AVSubtitleExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == 0) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 } // namespace coral

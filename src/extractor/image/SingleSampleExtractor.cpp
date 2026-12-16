@@ -95,6 +95,11 @@ AVExtractor::Result AVSingleSampleExtractor::read(AVExtractorInput& input) {
   if (ended_) {
     return kResultEndOfInput;
   }
+  if (skipSamplePayload_) {
+    ended_ = true;
+    outputSample();
+    return kResultEndOfInput;
+  }
   const long length = input.getLength();
   if (length > static_cast<long>(kMaxSampleSize)) {
     // The sample cannot be buffered within the bound, the track ends without data rather than
@@ -123,11 +128,14 @@ void AVSingleSampleExtractor::outputSample() {
   if (trackOutput_ == nullptr) {
     return;
   }
-  if (!data_.empty()) {
-    auto buffer = std::make_shared<AVBlockBuffer>(static_cast<uint32_t>(data_.size()));
-    buffer->put(data_.data(), data_.size());
+  if (skipSamplePayload_ || !data_.empty()) {
+    auto buffer = std::make_shared<AVBlockBuffer>(
+      skipSamplePayload_ ? 0 : static_cast<uint32_t>(data_.size()));
+    if (!skipSamplePayload_) {
+      buffer->put(data_.data(), data_.size());
+    }
     buffer->position(0);
-    buffer->limit(data_.size());
+    buffer->limit(skipSamplePayload_ ? 0 : data_.size());
     AVSample sample(kImageTrackId, 0, AVSample::kFlagKeyFrame | AVSample::kFlagFirstSample, std::move(buffer));
     trackOutput_->sample(sample);
   }
@@ -149,6 +157,13 @@ bool AVSingleSampleExtractor::seek(const long position, const int64_t timeUs) {
   }
   position_ = position;
   return true;
+}
+
+void AVSingleSampleExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == kImageTrackId) {
+    skipSamplePayload_ = !required;
+  }
 }
 
 } // namespace coral

@@ -107,6 +107,8 @@ public:
    */
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   /**
    * Moves the parse to the position of the seek, which the reader resolved with the seek map of the
    * container. The counterpart of {@code OggExtractor.seek}.
@@ -151,6 +153,7 @@ private:
   std::unique_ptr<AVOggStreamReader> streamReader_;
   /** Whether the track of the container was created, i.e. whether the headers were reached. */
   bool streamReaderInitialized_ = false;
+  bool skipSamplePayload_ = false;
   /** The position last observed on the input. */
   long position_ = 0;
   /** The reason why {@link #sniff} rejected the input. */

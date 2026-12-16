@@ -301,6 +301,9 @@ public:
    */
   void setTrackConsumer(int id, AVTrackOutput::SampleConsumer consumer);
 
+  /** Installs the consumer used for a track identifier without an explicit registration. */
+  void setDefaultTrackConsumer(AVTrackOutput::SampleConsumer consumer);
+
   /** Requests that the samples of a track omit their media payload when the extractor can. */
   void setTrackSamplePayloadRequired(int id, bool required);
 
@@ -380,6 +383,7 @@ private:
    */
   std::mutex consumersMutex_;
   std::map<int, AVTrackOutput::SampleConsumer> consumers_;
+  AVTrackOutput::SampleConsumer defaultConsumer_;
 };
 
 } // namespace coral

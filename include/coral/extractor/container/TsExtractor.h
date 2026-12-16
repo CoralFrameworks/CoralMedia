@@ -73,6 +73,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -97,6 +99,8 @@ private:
 
     /** Whether the format of the track was published. */
     bool formatPublished = false;
+    /** Whether PES payloads only contribute reference samples after the format was published. */
+    bool skipSamplePayload = false;
 
     /** The PES packet that is being reassembled. */
     std::vector<uint8_t> pesData;

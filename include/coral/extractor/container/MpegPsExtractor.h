@@ -70,6 +70,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -86,6 +88,7 @@ private:
     /** The output of the track. */
     std::shared_ptr<AVTrackOutput> output;
     bool formatPublished = false;
+    bool skipSamplePayload = false;
     /** The elementary data that was read but is not part of a complete sample yet. */
     std::vector<uint8_t> pending;
     /** The presentation time of the PES packet that contributed the pending data. */

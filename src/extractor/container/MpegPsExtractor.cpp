@@ -451,6 +451,30 @@ AVMpegPsExtractor::ParseResult AVMpegPsExtractor::handlePes(const int streamId,
     track.pesTimeUs = timeUs;
     track.nextTimeUs = timeUs;
   }
+  if (track.skipSamplePayload && track.formatPublished && track.output != nullptr) {
+    if (pendingSeekUs_ == Definitions::kTimeUnset ||
+        (track.pesTimeUs != Definitions::kTimeUnset && track.pesTimeUs >= pendingSeekUs_)) {
+      pendingSeekUs_ = Definitions::kTimeUnset;
+      auto buffer = std::make_shared<AVBlockBuffer>(0);
+      uint32_t flags = AVSample::kFlagKeyFrame;
+      if (!track.emittedSample) {
+        flags |= AVSample::kFlagFirstSample;
+        track.emittedSample = true;
+      }
+      const int64_t sampleTimeUs = track.pesTimeUs != Definitions::kTimeUnset
+                                     ? track.pesTimeUs
+                                     : (track.nextTimeUs != Definitions::kTimeUnset
+                                          ? track.nextTimeUs : 0);
+      AVSample sample(track.output->id(), sampleTimeUs, flags, std::move(buffer));
+      track.output->sample(sample);
+      if (sampleTimeUs > lastSampleTimeUs_) {
+        lastSampleTimeUs_ = sampleTimeUs;
+      }
+      sampleEmitted_ = true;
+    }
+    consumed_ = payloadEnd;
+    return ParseResult::kSampleEmitted;
+  }
   track.pending.insert(track.pending.end(), buffer_.begin() + static_cast<std::ptrdiff_t>(payloadStart),
     buffer_.begin() + static_cast<std::ptrdiff_t>(payloadEnd));
   if (video) {
@@ -774,6 +798,14 @@ bool AVMpegPsExtractor::seek(const long position, const int64_t timeUs) {
   pendingSeekUs_ = timeUs > 0 ? timeUs : Definitions::kTimeUnset;
   position_ = position;
   return true;
+}
+
+void AVMpegPsExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  const auto found = tracks_.find(trackIndex);
+  if (found != tracks_.end()) {
+    found->second.skipSamplePayload = !required;
+  }
 }
 
 } // namespace coral

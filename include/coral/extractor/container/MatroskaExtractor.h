@@ -90,6 +90,8 @@ public:
    */
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   /**
    * Resets the parser state so that the reader may restart the parse at {@code position}.
    *
@@ -257,6 +259,8 @@ private:
     bool flagForced = false;
     /** Whether {@code kFlagFirstSample} was already reported for the track. */
     bool hasFirstSample;
+    /** Whether blocks only need their timing and flags, not their payload. */
+    bool skipSamplePayload = false;
     /** The last duration that was reported for the track, in microseconds. */
     int64_t lastDurationUs;
     /** The output that receives the samples of the track. */
@@ -358,6 +362,10 @@ private:
    * Reads the payload of the current element into the given buffer.
    */
   bool takeElement(AVExtractorInput& input, long size, AVDataBuffer& target) const;
+
+  /** Reads an element's prefix and skips the rest when only its metadata is needed. */
+  bool takeBlockElement(AVExtractorInput& input, long size, AVDataBuffer& target,
+    bool skipPayload) const;
 
   /**
    * Moves the read position past the current element, and pops its frame.
@@ -764,6 +772,7 @@ private:
   bool blockKeyFrame_ = false;
   /** The number of frames of the block. */
   size_t blockFrameCount_ = 1;
+  bool blockSkipPayload_ = false;
   /** The offset of the first frame of the block in the block buffer. */
   size_t blockContentStart_ = 0;
   /** The size of every frame of the block. */

@@ -887,6 +887,17 @@ void AVTsExtractor::appendPesPayload(Stream& stream, const uint8_t* payload, con
   if (!stream.pesActive || size == 0) {
     return;
   }
+  if (stream.skipSamplePayload && stream.formatPublished) {
+    // TS packet headers interleave with the elementary payload, so the input still has to be read.
+    // Once the format is known, keep only a PES header prefix instead of buffering the whole
+    // elementary payload for a reference sample.
+    constexpr size_t kPesHeaderKeep = 9 + 255;
+    if (stream.pesData.size() < kPesHeaderKeep) {
+      const size_t keep = std::min(size, kPesHeaderKeep - stream.pesData.size());
+      stream.pesData.insert(stream.pesData.end(), payload, payload + keep);
+    }
+    return;
+  }
   if (stream.pesData.size() + size > kMaxPesSize) {
     // The length field of the PES packet cannot be trusted, drop the packet rather than buffering
     // an amount of memory that the stream declares.
@@ -936,6 +947,23 @@ void AVTsExtractor::processPes(Stream& stream) {
   }
   const size_t bodyOffset = 9 + static_cast<size_t>(headerLength);
   if (bodyOffset > pes.size()) {
+    return;
+  }
+  if (stream.skipSamplePayload && stream.formatPublished) {
+    if (stream.output != nullptr) {
+      uint32_t flags = AVSample::kFlagKeyFrame;
+      if (!stream.hasEmittedSample) {
+        flags |= AVSample::kFlagFirstSample;
+      }
+      AVSample sample(stream.output->id(), timeUs, flags,
+        std::make_shared<AVBlockBuffer>(0));
+      stream.output->sample(sample);
+      stream.hasEmittedSample = true;
+      stream.lastSampleTimeUs = timeUs;
+      if (maxSampleTimeUs_ == Definitions::kTimeUnset || timeUs > maxSampleTimeUs_) {
+        maxSampleTimeUs_ = timeUs;
+      }
+    }
     return;
   }
   const uint8_t* const body = pes.data() + bodyOffset;
@@ -1517,6 +1545,14 @@ void AVTsExtractor::resetParserState(const bool resetTimestampAdjuster, const in
     firstSampleTimestampUs_ = timeUs >= 0 ? timeUs : 0;
     timestampOffsetUs_ = Definitions::kTimeUnset;
     lastUnadjustedUs_ = Definitions::kTimeUnset;
+  }
+}
+
+void AVTsExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  const auto found = streams_.find(trackIndex);
+  if (found != streams_.end()) {
+    found->second.skipSamplePayload = !required;
   }
 }
 

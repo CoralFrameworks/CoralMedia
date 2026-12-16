@@ -59,6 +59,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   bool seek(long position, int64_t timeUs) override;
 
   [[nodiscard]] long getPosition() const override { return position_; }
@@ -185,6 +187,8 @@ private:
   bool hasOutputKeyframe_ = false;
   bool videoFirstSample_ = false;
   bool audioFirstSample_ = false;
+  bool skipAudioPayload_ = false;
+  bool skipVideoPayload_ = false;
   int nalUnitLengthFieldLength_ = 0;
   int frameType_ = 0;
   std::shared_ptr<AVTrackOutput> videoOutput_;

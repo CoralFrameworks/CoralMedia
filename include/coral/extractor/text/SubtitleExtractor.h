@@ -64,6 +64,8 @@ public:
 
   Result read(AVExtractorInput& input) override;
 
+  void setTrackSamplePayloadRequired(int trackIndex, bool required) override;
+
   /**
    * Resets the extractor so that the sample is delivered again from the position the reader moved
    * the input to.
@@ -85,6 +87,7 @@ private:
   std::shared_ptr<AVTrackOutput> trackOutput_;
   /** Whether the sample of the document was delivered. */
   bool delivered_ = false;
+  bool skipSamplePayload_ = false;
   std::string sniffFailureReason_;
 };
 

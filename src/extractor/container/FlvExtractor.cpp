@@ -503,7 +503,47 @@ bool AVFlvExtractor::readTagHeader(AVExtractorInput& input) {
 }
 
 bool AVFlvExtractor::readTagData(AVExtractorInput& input) {
-  if (!input.readFully(tagData_, static_cast<size_t>(tagDataSize_))) {
+  const bool skipAudio = tagType_ == kTagTypeAudio && skipAudioPayload_;
+  const bool skipVideo = tagType_ == kTagTypeVideo && skipVideoPayload_;
+  if ((skipAudio || skipVideo) && tagDataSize_ > 0) {
+    const long tagStart = input.getPosition();
+    const size_t prefix = std::min<size_t>(
+      static_cast<size_t>(tagDataSize_), skipAudio ? 2u : 5u);
+    tagData_.ensureCapacity(static_cast<size_t>(tagDataSize_));
+    if (!input.readFully(tagData_, prefix)) {
+      return false;
+    }
+    bool needFull = false;
+    if (prefix >= 2) {
+      const uint8_t* const probe = tagData_.array();
+      if (skipAudio) {
+        needFull = ((probe[0] >> 4) & 0x0F) == kAudioFormatAac &&
+                   probe[1] == kAacPacketTypeSequenceHeader;
+      } else {
+        needFull = (probe[0] & 0x0F) == kVideoCodecAvc &&
+                   probe[1] == kAvcPacketTypeSequenceHeader;
+      }
+    }
+    if (needFull) {
+      size_t total = prefix;
+      while (total < static_cast<size_t>(tagDataSize_)) {
+        const long read = input.read(tagData_.array() + total, 0,
+          static_cast<size_t>(tagDataSize_) - total);
+        if (read == kEndOfInput) {
+          return false;
+        }
+        total += static_cast<size_t>(read);
+      }
+      tagData_.setLimit(static_cast<size_t>(tagDataSize_));
+    } else {
+      std::memset(tagData_.array() + prefix, 0,
+        static_cast<size_t>(tagDataSize_) - prefix);
+      tagData_.setLimit(static_cast<size_t>(tagDataSize_));
+      if (!input.setPosition(tagStart + tagDataSize_, true)) {
+        return false;
+      }
+    }
+  } else if (!input.readFully(tagData_, static_cast<size_t>(tagDataSize_))) {
     return false;
   }
   tagData_.position(0);
@@ -572,7 +612,7 @@ void AVFlvExtractor::deliverSample(const std::shared_ptr<AVTrackOutput>& track,
 
 bool AVFlvExtractor::emitAudioSample(const uint8_t* data, const size_t size, const int64_t timeUs,
   const uint32_t flags) {
-  if (audioOutput_ == nullptr || data == nullptr || size == 0) {
+  if (audioOutput_ == nullptr || (!skipAudioPayload_ && (data == nullptr || size == 0))) {
     return false;
   }
   if (waitingForAudioSeek_) {
@@ -581,23 +621,29 @@ bool AVFlvExtractor::emitAudioSample(const uint8_t* data, const size_t size, con
     }
     waitingForAudioSeek_ = false;
   }
-  auto buffer = std::make_shared<AVBlockBuffer>(static_cast<uint32_t>(size));
-  buffer->put(data, size);
+  auto buffer = std::make_shared<AVBlockBuffer>(
+    skipAudioPayload_ ? 0 : static_cast<uint32_t>(size));
+  if (!skipAudioPayload_) {
+    buffer->put(data, size);
+  }
   buffer->position(0);
-  buffer->limit(size);
+  buffer->limit(skipAudioPayload_ ? 0 : size);
   deliverSample(audioOutput_, buffer, size, timeUs, flags);
   return true;
 }
 
 bool AVFlvExtractor::emitVideoSample(const uint8_t* data, const size_t size, const int64_t timeUs,
   const uint32_t flags) {
-  if (videoOutput_ == nullptr || data == nullptr || size == 0) {
+  if (videoOutput_ == nullptr || (!skipVideoPayload_ && (data == nullptr || size == 0))) {
     return false;
   }
-  auto buffer = std::make_shared<AVBlockBuffer>(static_cast<uint32_t>(size));
-  buffer->put(data, size);
+  auto buffer = std::make_shared<AVBlockBuffer>(
+    skipVideoPayload_ ? 0 : static_cast<uint32_t>(size));
+  if (!skipVideoPayload_) {
+    buffer->put(data, size);
+  }
   buffer->position(0);
-  buffer->limit(size);
+  buffer->limit(skipVideoPayload_ ? 0 : size);
   if (waitingForVideoSeek_) {
     const bool keyFrame = (flags & AVSample::kFlagKeyFrame) != 0;
     if (keyFrame) {
@@ -843,6 +889,9 @@ bool AVFlvExtractor::consumeVideoTag(const int64_t timeUs) {
   const size_t naluSize = tagData_.remaining();
   const uint32_t flags = frameType_ == kVideoFrameKeyFrame ? AVSample::kFlagKeyFrame : AVSample::kFlagNone;
   hasOutputKeyframe_ = true;
+  if (skipVideoPayload_) {
+    return emitVideoSample(nullptr, 0, sampleTimeUs, flags);
+  }
   const size_t convertedSize = AVUtil::annexBSize(naluData, naluSize, nalUnitLengthFieldLength_);
   if (convertedSize == 0) {
     return false;
@@ -1015,6 +1064,15 @@ bool AVFlvExtractor::seek(const long position, const int64_t timeUs) {
   pendingKeyframeTimeUs_ = Definitions::kTimeUnset;
   pendingKeyframeFlags_ = 0;
   return true;
+}
+
+void AVFlvExtractor::setTrackSamplePayloadRequired(const int trackIndex,
+    const bool required) {
+  if (trackIndex == kTagTypeAudio) {
+    skipAudioPayload_ = !required;
+  } else if (trackIndex == kTagTypeVideo) {
+    skipVideoPayload_ = !required;
+  }
 }
 
 void AVFlvExtractor::finish(AVExtractorInput& input) {
