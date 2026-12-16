@@ -172,6 +172,19 @@ public:
 
   void setOverallDurationHintUs(const int64_t value) { mOverallDurationHintUs = value; }
 
+  /**
+   * The total size of the stored samples of the track in bytes, or 0 when the container cannot
+   * report it (for example a fragmented movie before its fragments are read).
+   */
+  [[nodiscard]] int64_t getTotalSampleDataLength() const { return mTotalSampleDataLength; }
+
+  void setTotalSampleDataLength(const int64_t value) { mTotalSampleDataLength = value; }
+
+  /** Whether the samples of the track are protected (encrypted) content. */
+  [[nodiscard]] bool hasProtectedContent() const { return mHasProtectedContent; }
+
+  void setHasProtectedContent(const bool value) { mHasProtectedContent = value; }
+
   [[nodiscard]] int getTrackId() const { return mTrackId; }
 
   void setTrackId(const int trackId) { mTrackId = trackId; }
@@ -518,6 +531,12 @@ private:
 
   /** The overall duration hint in microseconds, or kTimeUnset when unknown. */
   int64_t mOverallDurationHintUs = Definitions::kTimeUnset;
+
+  /** The total size of the stored samples of the track in bytes. */
+  int64_t mTotalSampleDataLength = 0;
+
+  /** Whether the samples of the track are protected content. */
+  bool mHasProtectedContent = false;
 
   /**
    * The frame count

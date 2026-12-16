@@ -3550,6 +3550,22 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
   format->setAlternateGroup(track.alternateGroup);
   format->setTrackReferences(track.trackReferences);
   format->setDurationUs(track.durationUs);
+  int64_t totalSampleDataLength = 0;
+  if (track.constantSampleSize != 0) {
+    totalSampleDataLength = static_cast<int64_t>(track.constantSampleSize) *
+      static_cast<int64_t>(track.sampleCount);
+  } else {
+    for (const uint32_t size: track.sampleSizes) {
+      totalSampleDataLength += static_cast<int64_t>(size);
+    }
+  }
+  for (const FragmentSample& sample: track.fragments) {
+    totalSampleDataLength += static_cast<int64_t>(sample.size);
+  }
+  format->setTotalSampleDataLength(totalSampleDataLength);
+  format->setHasProtectedContent(std::any_of(track.sampleDescriptions.begin(),
+    track.sampleDescriptions.end(),
+    [](const SampleDescription& candidate) { return candidate.encrypted; }));
   format->setCanContainFragments(fragmented_);
   format->setContainsFragments(fragmented_ && containsFragments_);
   if (movieOverallDurationHintUs_ != Definitions::kTimeUnset) {
