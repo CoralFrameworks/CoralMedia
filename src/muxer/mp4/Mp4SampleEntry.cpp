@@ -862,6 +862,10 @@ const char* sampleEntryFourcc(const Codec codec, const MediaFormat& format) {
       return "stpp";
     case Codec::kId3:
       return "id3 ";
+    case Codec::kEmsg:
+      return "emsg";
+    case Codec::kScte35:
+      return "scte";
     case Codec::kUnknown:
     default:
       return "";
@@ -1045,6 +1049,12 @@ Codec codecFor(const MediaFormat& format) {
   if (mime == "application/id3") {
     return Codec::kId3;
   }
+  if (mime == "application/x-emsg") {
+    return Codec::kEmsg;
+  }
+  if (mime == "application/x-scte35") {
+    return Codec::kScte35;
+  }
 
   switch (format.getVideoCodecType()) {
     case VideoCodecType::kVideoCodecTypeH264:
@@ -1104,7 +1114,7 @@ bool isTextCodec(const Codec codec) {
 }
 
 bool isMetadataCodec(const Codec codec) {
-  return codec == Codec::kId3;
+  return codec == Codec::kId3 || codec == Codec::kEmsg || codec == Codec::kScte35;
 }
 
 bool requiresCodecSpecificData(const Codec codec) {

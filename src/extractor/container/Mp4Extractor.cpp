@@ -167,6 +167,8 @@ constexpr uint32_t kC608 = 0x63363038; // "c608"
 constexpr uint32_t kC708 = 0x63373038; // "c708"
 /** The sample entry of an ID3 timed metadata track. */
 constexpr uint32_t kId3 = 0x69643320; // "id3 "
+/** The sample entry of a Coral emsg or SCTE-35 timed metadata track. */
+constexpr uint32_t kScte = 0x73637465; // "scte"
 /** The caption boxes a CEA sample can wrap its cc_data in. */
 constexpr uint32_t kCdat = 0x63646174; // "cdat"
 constexpr uint32_t kCcdp = 0x63636470; // "ccdp"
@@ -399,7 +401,7 @@ bool isSubtitleSampleEntry(const uint32_t type) {
 
 /** Returns whether the sample entry describes a timed metadata track. */
 bool isMetadataSampleEntry(const uint32_t type) {
-  return type == kId3;
+  return type == kId3 || type == kEmsg || type == kScte;
 }
 
 /** Returns the MIME type of the samples of a subtitle sample entry. */
@@ -1603,8 +1605,13 @@ void AVMp4Extractor::parseStsd(AVDataBuffer& data, const uint64_t offset, const 
       description.subtitle = isSubtitleSampleEntry(formatType);
       description.metadata = isMetadataSampleEntry(formatType);
       description.mimeType = description.subtitle ? mimeTypeForSubtitleSampleEntry(formatType)
-                            : description.metadata ? MimeTypes::APPLICATION_ID3
-                                                   : mimeTypeForSampleEntry(formatType);
+                            : formatType == kEmsg
+                                ? MimeTypes::APPLICATION_EMSG
+                                : formatType == kScte
+                                    ? MimeTypes::APPLICATION_SCTE35
+                                    : description.metadata
+                                        ? MimeTypes::APPLICATION_ID3
+                                        : mimeTypeForSampleEntry(formatType);
       description.codecs = fourCcToString(formatType);
       if (formatType == kOpus) {
         description.codecs = "opus";
