@@ -165,7 +165,11 @@ struct AVTime {
       scale = Definitions::kUnspecified;
       flags = kTimeFlagsIndefinite;
     } else {
-      value = static_cast<int64_t>(std::round(value * newTimeScale / scale));
+      // Round the converted tick count instead of truncating an integer division: converting a
+      // sub-tick duration must not disappear when the target timescale is coarse.
+      value = static_cast<int64_t>(std::llround(
+        static_cast<double>(value) * static_cast<double>(newTimeScale) /
+        static_cast<double>(scale)));
       scale = newTimeScale;
     }
     return *this;
