@@ -329,6 +329,9 @@ const char *FfmpegMuxer::getMuxerFormatName(MuxerFormat format) {
     case MuxerFormat::kMuxerFormatH264: {
       return "h264";
     }
+    case MuxerFormat::kMuxerFormatWav: {
+      return "wav";
+    }
     default: {
       return "";
     }

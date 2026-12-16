@@ -66,6 +66,8 @@ enum class MediaFileType : int32_t {
   kMediaFileTypeOpus = 5,
   //!< A type constant for wav audio file
   kMediaFileTypeWav = 6,
+  //!< A type constant for webm media file
+  kMediaFileTypeWebM = 7,
 };
 
 enum class MediaCharacteristic : int8_t {

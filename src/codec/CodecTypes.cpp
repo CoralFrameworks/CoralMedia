@@ -70,7 +70,9 @@ const char* convertToText<MuxerFormat>(const MuxerFormat format) {
     case MuxerFormat::kMuxerFormatH264: {
       return "h264";
     }
+    case MuxerFormat::kMuxerFormatWav: {
+      return "wav";
+    }
   }
   return "Unknown";
 }
-

@@ -253,6 +253,10 @@ AudioFormatType MediaUtils::getDefaultAudioFormatType(const MediaFileType& fileT
       codecType = AudioFormatType::kAudioFormatTypeLinearPCM;
       break;
     }
+    case MediaFileType::kMediaFileTypeWebM: {
+      codecType = AudioFormatType::kAudioFormatTypeOpus;
+      break;
+    }
     case MediaFileType::kMediaFileTypeUnknown:
     case MediaFileType::kMediaFileTypeH263:
     case MediaFileType::kMediaFileTypeH264:
@@ -289,6 +293,10 @@ VideoCodecType MediaUtils::getDefaultVideoCodecType(const MediaFileType fileType
     }
     case MediaFileType::kMediaFileTypeH264: {
       codecType = VideoCodecType::kVideoCodecTypeH264;
+      break;
+    }
+    case MediaFileType::kMediaFileTypeWebM: {
+      codecType = VideoCodecType::kVideoCodecTypeVP9;
       break;
     }
     case MediaFileType::kMediaFileTypeUnknown:

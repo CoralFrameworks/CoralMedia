@@ -115,6 +115,9 @@ const char* convertToText<MediaFileType>(const MediaFileType fileType) {
     case MediaFileType::kMediaFileTypeWav: {
       return "wav";
     }
+    case MediaFileType::kMediaFileTypeWebM: {
+      return "webm";
+    }
     default:
       return "unknown";
   }

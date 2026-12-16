@@ -37,6 +37,9 @@ bool containerForFormat(const MuxerFormat format, Container* container) {
     case MuxerFormat::kMuxerFormatOpus:
       *container = Container::kOgg;
       return true;
+    case MuxerFormat::kMuxerFormatWav:
+      *container = Container::kWav;
+      return true;
     default:
       return false;
   }

@@ -54,6 +54,8 @@ enum class MuxerFormat : int8_t {
   kMuxerFormatH263 = 6,
   //!< h264 media file format
   kMuxerFormatH264 = 7,
+  //!< WAV audio media file format
+  kMuxerFormatWav = 8,
 };
 
 
