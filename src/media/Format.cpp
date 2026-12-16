@@ -132,6 +132,9 @@ std::shared_ptr<MediaFormat> MediaFormat::buildUpon() const {
   format->mTrackId = mTrackId;
   format->mDerivedTrack = mDerivedTrack;
   format->mDurationUs = mDurationUs;
+  format->mCanContainFragments = mCanContainFragments;
+  format->mContainsFragments = mContainsFragments;
+  format->mOverallDurationHintUs = mOverallDurationHintUs;
   format->mFrameCount = mFrameCount;
   format->mLanguage = mLanguage;
   format->mSelectionFlags = mSelectionFlags;

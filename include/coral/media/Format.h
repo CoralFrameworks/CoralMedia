@@ -154,6 +154,24 @@ public:
 
   void setDurationUs(const int64_t durationUs) { mDurationUs = durationUs; }
 
+  /** Whether the container can be extended by movie fragments (an `mvex` box). */
+  [[nodiscard]] bool canContainFragments() const { return mCanContainFragments; }
+
+  void setCanContainFragments(const bool value) { mCanContainFragments = value; }
+
+  /** Whether at least one movie fragment (a `moof` box) extends the asset. */
+  [[nodiscard]] bool containsFragments() const { return mContainsFragments; }
+
+  void setContainsFragments(const bool value) { mContainsFragments = value; }
+
+  /**
+   * The overall duration hint in microseconds, or {@link Definitions::kTimeUnset} when the container
+   * does not declare one.
+   */
+  [[nodiscard]] int64_t getOverallDurationHintUs() const { return mOverallDurationHintUs; }
+
+  void setOverallDurationHintUs(const int64_t value) { mOverallDurationHintUs = value; }
+
   [[nodiscard]] int getTrackId() const { return mTrackId; }
 
   void setTrackId(const int trackId) { mTrackId = trackId; }
@@ -491,6 +509,15 @@ private:
    * The duration in microseconds.
    */
   int64_t mDurationUs;
+
+  /** Whether the container can be extended by movie fragments. */
+  bool mCanContainFragments = false;
+
+  /** Whether at least one movie fragment extends the asset. */
+  bool mContainsFragments = false;
+
+  /** The overall duration hint in microseconds, or kTimeUnset when unknown. */
+  int64_t mOverallDurationHintUs = Definitions::kTimeUnset;
 
   /**
    * The frame count

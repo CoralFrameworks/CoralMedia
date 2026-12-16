@@ -1004,12 +1004,16 @@ private:
   std::shared_ptr<AVTrackOutput> emsgOutput_;
   /** Whether the movie box declared movie fragments. */
   bool fragmented_ = false;
+  /** Whether at least one movie fragment box was parsed. */
+  bool containsFragments_ = false;
   /** The defaults that the {@code trex} boxes declare, indexed by track identifier. */
   std::map<uint32_t, TrackExtendsDefaults> trackExtendsDefaults_;
   /** The timescale of the movie, as declared by the {@code mvhd} box. */
   int64_t movieTimescale_ = 0;
   /** The duration of the movie in microseconds, or {@link Definitions::kTimeUnset}. */
   int64_t movieDurationUs_ = Definitions::kTimeUnset;
+  /** The overall duration hint from the {@code mehd} box, or {@link Definitions::kTimeUnset}. */
+  int64_t movieOverallDurationHintUs_ = Definitions::kTimeUnset;
   /**
    * The file-level metadata that the {@code udta} and the XMP {@code uuid} boxes declared. It is
    * attached to every track format, as the Java extractor does.

@@ -81,6 +81,7 @@ constexpr uint32_t kMinf = 0x6D696E66; // "minf"
 constexpr uint32_t kDinf = 0x64696E66; // "dinf"
 constexpr uint32_t kStbl = 0x7374626C; // "stbl"
 constexpr uint32_t kMvex = 0x6D766578; // "mvex"
+constexpr uint32_t kMehd = 0x6D656864; // "mehd"
 constexpr uint32_t kTrex = 0x74726578; // "trex"
 
 /** The boxes of the sample table box. */
@@ -918,18 +919,34 @@ void AVMp4Extractor::parseMoov(AVDataBuffer& data, const uint64_t offset, const 
           const uint32_t version = loadUInt32(data, box.payloadOffset) >> 24;
           uint64_t field = box.payloadOffset + 4;
           uint64_t duration = 0;
+          uint64_t creationTime = 0;
+          uint64_t modificationTime = 0;
           if (version == 1) {
+            if (field + 16 <= end) {
+              creationTime = loadUInt64(data, field);
+              modificationTime = loadUInt64(data, field + 8);
+            }
             field += 16;
             if (field + 12 <= end) {
               movieTimescale_ = static_cast<int64_t>(loadUInt32(data, field));
               duration = loadUInt64(data, field + 4);
             }
           } else {
+            if (field + 8 <= end) {
+              creationTime = loadUInt32(data, field);
+              modificationTime = loadUInt32(data, field + 4);
+            }
             field += 8;
             if (field + 8 <= end) {
               movieTimescale_ = static_cast<int64_t>(loadUInt32(data, field));
               duration = loadUInt32(data, field + 4);
             }
+          }
+          if ((creationTime != 0 || modificationTime != 0) &&
+              (movieMetadata_.empty() ||
+               dynamic_cast<const Mp4TimestampData*>(movieMetadata_.back().get()) == nullptr)) {
+            movieMetadata_.push_back(std::make_shared<Mp4TimestampData>(
+              static_cast<int64_t>(creationTime), static_cast<int64_t>(modificationTime)));
           }
           if (movieTimescale_ > 0 && duration > 0 && duration != 0xFFFFFFFFull) {
             movieDurationUs_ = AVUtil::scaleToUs(static_cast<int64_t>(duration), movieTimescale_);
@@ -2595,6 +2612,23 @@ void AVMp4Extractor::parseMvex(AVDataBuffer& data, const uint64_t offset, const 
     if (!box.valid) {
       break;
     }
+    if (box.type == kMehd && box.payloadSize >= 8) {
+      const uint32_t version = loadUInt32(data, box.payloadOffset) >> 24;
+      int64_t duration = 0;
+      bool valid = false;
+      if (version == 1) {
+        if (box.payloadSize >= 12) {
+          duration = static_cast<int64_t>(loadUInt64(data, box.payloadOffset + 4));
+          valid = true;
+        }
+      } else {
+        duration = static_cast<int64_t>(loadUInt32(data, box.payloadOffset + 4));
+        valid = true;
+      }
+      if (valid && duration > 0 && movieTimescale_ > 0) {
+        movieOverallDurationHintUs_ = AVUtil::scaleToUs(duration, movieTimescale_);
+      }
+    }
     if (box.type == kTrex && box.payloadSize >= 24) {
       TrackExtendsDefaults defaults;
       const uint32_t trackId = loadUInt32(data, box.payloadOffset + 4);
@@ -2891,6 +2925,22 @@ void AVMp4Extractor::applyMovieMetadata() {
 }
 void AVMp4Extractor::parseMoof(AVDataBuffer& data, const uint64_t offset, const uint64_t size,
                                const uint64_t moofStartPosition) {
+  const bool firstFragment = !containsFragments_;
+  containsFragments_ = true;
+  if (firstFragment) {
+    for (Track& track: tracks_) {
+      if (track.publishedFormat == nullptr) {
+        continue;
+      }
+      auto updated = track.publishedFormat->buildUpon();
+      updated->setCanContainFragments(fragmented_);
+      updated->setContainsFragments(fragmented_);
+      track.publishedFormat = updated;
+      if (track.output != nullptr) {
+        track.output->format(updated);
+      }
+    }
+  }
   const uint64_t end = offset + size;
   uint64_t cursor = offset;
   while (cursor + 8 <= end) {
@@ -3500,6 +3550,11 @@ AVMp4Extractor::buildFormat(const Track& track, const SampleDescription& descrip
   format->setAlternateGroup(track.alternateGroup);
   format->setTrackReferences(track.trackReferences);
   format->setDurationUs(track.durationUs);
+  format->setCanContainFragments(fragmented_);
+  format->setContainsFragments(fragmented_ && containsFragments_);
+  if (movieOverallDurationHintUs_ != Definitions::kTimeUnset) {
+    format->setOverallDurationHintUs(movieOverallDurationHintUs_);
+  }
   if (!track.language.empty()) {
     format->setLanguage(track.language);
   } else if (!description.captionLanguage.empty()) {

@@ -51,6 +51,17 @@ bool hasMissingFormat(const AVReader& reader) {
   return false;
 }
 
+/** Returns whether any published track format can be extended but has not seen a movie fragment. */
+bool needsFragmentScan(const AVReader& reader) {
+  for (const int trackId : reader.getTrackIds()) {
+    const auto format = reader.getTrackFormat(trackId);
+    if (format != nullptr && format->canContainFragments() && !format->containsFragments()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace anonymous
 
 ExtractorMetadataRetriever::ExtractorMetadataRetriever(std::string url) noexcept
@@ -160,6 +171,19 @@ bool ExtractorMetadataRetriever::prepareLocked() {
     missingFormat = hasMissingFormat(*reader);
     if (result == AVReader::kResultError ||
         (result == AVReader::kResultEndOfInput && missingFormat)) {
+      break;
+    }
+  }
+  // A fragmented movie declares its ability to hold fragments in the movie box, before the first
+  // movie fragment is parsed. Prime the reader through the first fragment so the asset can report
+  // whether it actually contains fragments, not only that it could.
+  for (int read = 0; read < kMaxFormatReads && needsFragmentScan(*reader); ++read) {
+    if (mCancelled.load(std::memory_order_acquire)) {
+      clearActive();
+      return false;
+    }
+    const int result = reader->read();
+    if (result == AVReader::kResultError || result == AVReader::kResultEndOfInput) {
       break;
     }
   }
