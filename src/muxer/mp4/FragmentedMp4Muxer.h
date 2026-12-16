@@ -98,6 +98,7 @@ private:
   bool fail(std::string message);
   bool reject(std::string message);
   bool writeBytes(const uint8_t* data, size_t size);
+  void deliverSegment(SegmentType type, const uint8_t* data, size_t size);
   [[nodiscard]] Track* findTrack(int trackId);
   [[nodiscard]] const Track* findTrack(int trackId) const;
 

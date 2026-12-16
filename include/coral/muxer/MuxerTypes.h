@@ -21,6 +21,8 @@
 #include <coral/media/PacketBuffer.h>
 
 #include <cstdint>
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -87,6 +89,16 @@ struct TrackOptions {
   int alternateGroup = 0;
 };
 
+/** One complete piece of a fragmented container. */
+enum class SegmentType : uint8_t {
+  kInitialization = 0,
+  kMedia = 1,
+  kEnd = 2,
+};
+
+/** Receives complete container segments on the muxer's caller thread. */
+using SegmentCallback = std::function<void(SegmentType, const uint8_t*, size_t)>;
+
 /**
  * File-level options. The defaults are the safe ones for a finished local file; a fragmenting or
  * streaming configuration sets `fragmentDurationUs` and `fastStart`.
@@ -126,6 +138,14 @@ struct MuxerOptions {
    * written as the movie extends header (`mehd`) duration when the file is fragmented.
    */
   int64_t overallDurationHintUs = 0;
+  /**
+   * Receives the complete initialization, media and end segments of a fragmented MP4/MOV.
+   *
+   * <p>The bytes are the same ones written to the output, the callback runs on the thread calling
+   * the muxer, and a segment pointer is valid only for the duration of the call. The end segment
+   * carries no bytes. Empty for no segment output.
+   */
+  SegmentCallback segmentCallback;
 };
 
 struct Error {

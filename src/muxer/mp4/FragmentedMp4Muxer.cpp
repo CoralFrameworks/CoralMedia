@@ -249,25 +249,24 @@ bool FragmentedMp4Muxer::writeHeader() {
 
   BoxWriter ftyp;
   writeFtyp(ftyp, mOptions.quickTimeMovie);
-  if (!writeBytes(ftyp.data().data(), ftyp.size())) {
-    return fail("cannot write the ftyp box");
-  }
-
   BoxWriter moov;
   if (!writeMoov(moov)) {
     return false;
   }
-  if (!writeBytes(moov.data().data(), moov.size())) {
-    return fail("cannot write the moov box");
-  }
-
   BoxWriter xmp;
   mMetadata.writeXmp(xmp);
-  if (!writeBytes(xmp.data().data(), xmp.size())) {
-    return fail("cannot write the XMP box");
+
+  std::vector<uint8_t> header;
+  header.reserve(ftyp.size() + moov.size() + xmp.size());
+  header.insert(header.end(), ftyp.data().begin(), ftyp.data().end());
+  header.insert(header.end(), moov.data().begin(), moov.data().end());
+  header.insert(header.end(), xmp.data().begin(), xmp.data().end());
+  if (!writeBytes(header.data(), header.size())) {
+    return fail("cannot write the initialization segment");
   }
 
   mHeaderWritten = true;
+  deliverSegment(SegmentType::kInitialization, header.data(), header.size());
   return true;
 }
 
@@ -503,10 +502,6 @@ bool FragmentedMp4Muxer::flushFragment() {
     dataOffset += fragmentTracks[i].totalBytes;
   }
 
-  if (!writeBytes(moof.data().data(), moof.size())) {
-    return fail("cannot write a movie fragment");
-  }
-
   BoxWriter mdat;
   const auto mdatSize = static_cast<uint64_t>(mdatHeaderSize + totalBytes);
   if (largeMdat) {
@@ -517,17 +512,38 @@ bool FragmentedMp4Muxer::flushFragment() {
     mdat.u32(static_cast<uint32_t>(mdatSize));
     mdat.fourcc("mdat");
   }
-  if (!writeBytes(mdat.data().data(), mdat.size())) {
-    return fail("cannot write the fragment mdat header");
+
+  const bool deliver = mOptions.segmentCallback != nullptr;
+  std::vector<uint8_t> segment;
+  if (deliver) {
+    segment.reserve(moof.size() + mdat.size() + static_cast<size_t>(totalBytes));
+    segment.insert(segment.end(), moof.data().begin(), moof.data().end());
+    segment.insert(segment.end(), mdat.data().begin(), mdat.data().end());
+  } else {
+    if (!writeBytes(moof.data().data(), moof.size())) {
+      return fail("cannot write a movie fragment");
+    }
+    if (!writeBytes(mdat.data().data(), mdat.size())) {
+      return fail("cannot write the fragment mdat header");
+    }
   }
 
   for (auto& fragment: fragmentTracks) {
     Track& track = *fragment.track;
     for (const auto& sample: track.pending) {
-      if (!writeBytes(sample.data.data(), sample.data.size())) {
+      if (deliver) {
+        segment.insert(segment.end(), sample.data.begin(), sample.data.end());
+      } else if (!writeBytes(sample.data.data(), sample.data.size())) {
         return fail("cannot write a fragment sample");
       }
     }
+  }
+  if (deliver && !writeBytes(segment.data(), segment.size())) {
+    return fail("cannot write a movie fragment");
+  }
+
+  for (auto& fragment: fragmentTracks) {
+    Track& track = *fragment.track;
     track.nextDecodeTimeTicks += fragment.table.durationTicks();
     if (!track.pending.empty()) {
       track.lastSampleDurationUs = track.pending.back().durationUs > 0
@@ -540,6 +556,9 @@ bool FragmentedMp4Muxer::flushFragment() {
     }
   }
 
+  if (deliver) {
+    deliverSegment(SegmentType::kMedia, segment.data(), segment.size());
+  }
   ++mSequenceNumber;
   return true;
 }
@@ -558,6 +577,7 @@ bool FragmentedMp4Muxer::finish() {
     return fail("cannot close the output file");
   }
   mStatus = Status::kCompleted;
+  deliverSegment(SegmentType::kEnd, nullptr, 0);
   return true;
 }
 
@@ -573,6 +593,13 @@ void FragmentedMp4Muxer::cancel() {
 
 bool FragmentedMp4Muxer::writeBytes(const uint8_t* data, const size_t size) {
   return size == 0 || (mOutput != nullptr && mOutput->write(data, size));
+}
+
+void FragmentedMp4Muxer::deliverSegment(const SegmentType type, const uint8_t* data,
+        const size_t size) {
+  if (mOptions.segmentCallback) {
+    mOptions.segmentCallback(type, data, size);
+  }
 }
 
 bool FragmentedMp4Muxer::fail(std::string message) {
