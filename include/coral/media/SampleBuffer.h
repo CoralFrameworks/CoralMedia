@@ -20,6 +20,9 @@
 #include <coral/media/Buffer.h>
 #include <coral/media/Configuration.h>
 
+#include <memory>
+#include <utility>
+
 namespace coral {
 
 /**
@@ -41,6 +44,14 @@ public:
 
   [[nodiscard]] AudioConfiguration getConfiguration() const {
     return configuration;
+  }
+
+  [[nodiscard]] MediaType getMediaType() const override {
+    return mediaType;
+  }
+
+  void setMediaType(const MediaType type) {
+    mediaType = type;
   }
 
   void setConfiguration(const AudioConfiguration config) {
@@ -92,6 +103,23 @@ public:
 
   void release() override;
 
+  /**
+   * Keeps @p token alive for as long as this buffer is alive.
+   *
+   * @discussion
+   * A decoder can hand its frame to a consumer that may keep it after the decoder itself is reset.
+   * The frame holds the decoder (or its buffer pool) through this token until the frame is released.
+   * The token is cleared when the buffer is returned to its owner, so the owner's pool does not keep
+   * the decoder alive, and the decoder does not keep the pool alive, in a cycle.
+   */
+  void setKeepAlive(std::shared_ptr<void> keepAlive) {
+    mKeepAlive = std::move(keepAlive);
+  }
+  /** The ownership token of this frame, or null when it has none. */
+  [[nodiscard]] const std::shared_ptr<void>& keepAlive() const {
+    return mKeepAlive;
+  }
+
   std::shared_ptr<AVSampleBuffer> asSampleBuffer() override {
     return shared_from_this();
   }
@@ -99,7 +127,9 @@ public:
 private:
   Owner<AVSampleBuffer> *owner;
   AudioConfiguration configuration;
+  MediaType mediaType = MediaType::kMediaTypeInvalid;
   std::shared_ptr<AVBlockBuffer> buffer;
+  std::shared_ptr<void> mKeepAlive;
 };
 
 } // namespace coral

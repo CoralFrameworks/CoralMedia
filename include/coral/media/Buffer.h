@@ -193,6 +193,8 @@ class AVFrameBuffer : public AVBuffer {
 protected:
   /** The presentation timestamp for the buffer, in microseconds. */
   int64_t timeUs_ = 0;
+  /** The presentation duration of the buffer, in microseconds. */
+  int64_t durationUs_ = 0;
 
 public:
   /** The owner of the FrameBuffer */
@@ -234,6 +236,18 @@ public:
    */
   void timeUs(const int64_t timeUs) override {
     this->timeUs_ = timeUs;
+  }
+
+  /** The presentation duration of the buffer, in microseconds. */
+  [[nodiscard]] int64_t durationUs() const {
+    return durationUs_;
+  }
+
+  /**
+   * Updates the presentation duration for the buffer, in microseconds.
+   */
+  void durationUs(const int64_t durationUs) {
+    durationUs_ = durationUs;
   }
 
   void clear() override;

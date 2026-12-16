@@ -69,6 +69,10 @@ void AVSampleBuffer::release() {
   if (owner) {
     owner->recycleBuffer(shared_from_this());
   }
+  // The buffer is back in its decoder's pool. Keeping the decoder alive from this pooled buffer
+  // would make the pool and the decoder a strong reference cycle; the decode lease only belongs to
+  // a buffer a consumer still holds.
+  mKeepAlive.reset();
 }
 
 } // namespace coral

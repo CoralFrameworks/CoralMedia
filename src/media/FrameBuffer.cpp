@@ -23,6 +23,7 @@ AVBuffer::~AVBuffer() noexcept = default;
 void AVFrameBuffer::clear() {
   AVBuffer::clear();
   timeUs_ = 0;
+  durationUs_ = 0;
   skippedOutputBufferCount = 0;
   shouldBeSkipped = false;
 }
