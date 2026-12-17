@@ -43,6 +43,12 @@ public:
       mInfo(makeInfo(mBuffer)) {
   }
 
+  ~LegacyCpuPixelBufferStorage() override {
+    // Like the IOSurface, D3D11 and Android storages, releasing the handle must give the frame
+    // back to its decoder. A CPU frame with an owner recycles through AVPixelBuffer::release().
+    release();
+  }
+
   [[nodiscard]] const PixelBufferInfo& info() const override {
     return mInfo;
   }

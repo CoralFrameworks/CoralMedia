@@ -89,6 +89,9 @@ MediaResourceLease::MediaResourceLease(MediaResourceLease&& other) noexcept
         : mRequest(other.mRequest),
           mReleaser(std::move(other.mReleaser)) {
   other.mRequest = MediaResourceRequest{};
+  // libc++ keeps a moved-from std::function callable. Clear it explicitly so destroying the
+  // moved-from lease cannot release the same resource a second time.
+  other.mReleaser = nullptr;
 }
 
 MediaResourceLease& MediaResourceLease::operator=(MediaResourceLease&& other) noexcept {
@@ -97,6 +100,7 @@ MediaResourceLease& MediaResourceLease::operator=(MediaResourceLease&& other) no
     mRequest = other.mRequest;
     mReleaser = std::move(other.mReleaser);
     other.mRequest = MediaResourceRequest{};
+    other.mReleaser = nullptr;
   }
   return *this;
 }
@@ -106,6 +110,7 @@ void MediaResourceLease::release() noexcept {
     return;
   }
   std::function<void(const MediaResourceRequest&)> releaser = std::move(mReleaser);
+  mReleaser = nullptr;
   const MediaResourceRequest request = mRequest;
   mRequest = MediaResourceRequest{};
   try {
