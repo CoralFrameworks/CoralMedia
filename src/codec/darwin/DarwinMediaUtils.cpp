@@ -26,7 +26,10 @@
 #include <VideoToolbox/VideoToolbox.h>
 #include <minilog/log.h>
 
+#include <dlfcn.h>
+
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -449,33 +452,109 @@ void logFailure(const std::string& message, const std::string& detail) {
 // Codec support and codec identifiers
 // ==================================================================================================
 
-bool isVideoDecoderSupported(const VideoCodecType codecType) {
-  switch (codecType) {
-    case VideoCodecType::kVideoCodecTypeH264:
-    case VideoCodecType::kVideoCodecTypeHevc:
-    case VideoCodecType::kVideoCodecTypeDolbyVision:
-      return true;
-#if TARGET_OS_OSX
-    // The desktop VideoToolbox still carries the MPEG-4 Part 2, MPEG-2 and H.263 decoders; the iOS
-    // VideoToolbox of the same release does not, so claiming them there would keep the registry
-    // from falling back to the software codecs.
-    case VideoCodecType::kVideoCodecTypeMpeg4Video:
-    case VideoCodecType::kVideoCodecTypeMpeg2Video:
-    case VideoCodecType::kVideoCodecTypeH263:
-      return true;
-#endif
-    case VideoCodecType::kVideoCodecTypeVP9:
-      return VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9);
-    case VideoCodecType::kVideoCodecTypeAV1:
-      return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
-    default:
-      return false;
+namespace {
+
+constexpr std::size_t kVideoCodecTypeCount =
+  static_cast<std::size_t>(VideoCodecType::kVideoCodecTypeProRes) + 1;
+
+struct PlatformVideoCodecSupport {
+  std::array<bool, kVideoCodecTypeCount> decoder{};
+  std::array<bool, kVideoCodecTypeCount> encoder{};
+
+  static void markCodecs(const CFArrayRef list, const CFStringRef key,
+    std::array<bool, kVideoCodecTypeCount>& target) {
+    if (list == nullptr) {
+      return;
+    }
+    for (CFIndex index = 0; index < CFArrayGetCount(list); ++index) {
+      const auto entry = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(list, index));
+      if (entry == nullptr || CFGetTypeID(entry) != CFDictionaryGetTypeID()) {
+        continue;
+      }
+      const auto value = static_cast<CFNumberRef>(CFDictionaryGetValue(entry, key));
+      if (value == nullptr || CFGetTypeID(value) != CFNumberGetTypeID()) {
+        continue;
+      }
+      int32_t fourcc = 0;
+      if (!CFNumberGetValue(value, kCFNumberSInt32Type, &fourcc)) {
+        continue;
+      }
+      const VideoCodecType codecType =
+        toVideoCodecType(static_cast<CMVideoCodecType>(fourcc));
+      if (codecType == VideoCodecType::kVideoCodecTypeInvalid) {
+        continue;
+      }
+      const auto slot = static_cast<std::size_t>(codecType);
+      if (slot < target.size()) {
+        target[slot] = true;
+      }
+    }
   }
+
+  PlatformVideoCodecSupport() {
+    // The encoder list is the public VideoToolbox enumeration (software and hardware encoders).
+    CFArrayRef encoders = nullptr;
+    if (VTCopyVideoEncoderList(nullptr, &encoders) == noErr) {
+      markCodecs(encoders, kVTVideoEncoderList_CodecType, encoder);
+    }
+    if (encoders != nullptr) {
+      CFRelease(encoders);
+    }
+
+    // VideoToolbox has the matching decoder enumeration in the framework as well, but does not
+    // publish its declaration in the SDK headers. Look it up dynamically like the platform
+    // libraries do, and fall back to the public hardware-capability query on a system that has no
+    // such symbol. The list includes the software decoders VideoToolbox ships with macOS, not only
+    // the hardware codecs; that is what the Media Foundation probe enumerates on Windows too.
+    using CopyVideoDecoderList = OSStatus (*)(CFDictionaryRef, CFArrayRef*);
+    const auto copyVideoDecoderList = reinterpret_cast<CopyVideoDecoderList>(
+      dlsym(RTLD_DEFAULT, "VTCopyVideoDecoderList"));
+    bool readDecoderList = false;
+    if (copyVideoDecoderList != nullptr) {
+      CFArrayRef decoders = nullptr;
+      if (copyVideoDecoderList(nullptr, &decoders) == noErr && decoders != nullptr) {
+        markCodecs(decoders, CFSTR("CodecType"), decoder);
+        readDecoderList = true;
+      }
+      if (decoders != nullptr) {
+        CFRelease(decoders);
+      }
+    }
+    if (!readDecoderList) {
+      for (std::size_t slot = 1; slot < kVideoCodecTypeCount; ++slot) {
+        const auto platformType =
+          toCMVideoCodecType(static_cast<VideoCodecType>(slot));
+        decoder[slot] = platformType != 0 && VTIsHardwareDecodeSupported(platformType);
+      }
+    }
+  }
+};
+
+const PlatformVideoCodecSupport& platformVideoCodecSupport() {
+  static const PlatformVideoCodecSupport support;
+  return support;
+}
+
+[[nodiscard]] bool videoCodecSupport(const VideoCodecType codecType, const bool decoder) {
+  if (codecType == VideoCodecType::kVideoCodecTypeInvalid) {
+    return false;
+  }
+  const auto slot = static_cast<std::size_t>(codecType);
+  const PlatformVideoCodecSupport& support = platformVideoCodecSupport();
+  if (slot >= kVideoCodecTypeCount) {
+    return false;
+  }
+  return decoder ? support.decoder[slot] : support.encoder[slot];
+}
+
+} // namespace
+
+bool isVideoDecoderSupported(const VideoCodecType codecType) {
+  return videoCodecSupport(codecType, true);
 }
 
 bool isVideoEncoderSupported(const VideoCodecType codecType) {
-  return codecType == VideoCodecType::kVideoCodecTypeH264 ||
-         codecType == VideoCodecType::kVideoCodecTypeHevc;
+  return videoCodecSupport(codecType, false);
 }
 
 bool isAudioDecoderSupported(const AudioFormatType formatType) {
@@ -520,6 +599,8 @@ CMVideoCodecType toCMVideoCodecType(const VideoCodecType codecType) {
       return kCMVideoCodecType_VP9;
     case VideoCodecType::kVideoCodecTypeDolbyVision:
       return kCMVideoCodecType_DolbyVisionHEVC;
+    case VideoCodecType::kVideoCodecTypeProRes:
+      return kCMVideoCodecType_AppleProRes422;
     default:
       return static_cast<CMVideoCodecType>(0);
   }
@@ -549,6 +630,14 @@ VideoCodecType toVideoCodecType(const CMVideoCodecType codecType) {
   }
   if (codecType == kCMVideoCodecType_DolbyVisionHEVC) {
     return VideoCodecType::kVideoCodecTypeDolbyVision;
+  }
+  if (codecType == kCMVideoCodecType_AppleProRes422 ||
+      codecType == kCMVideoCodecType_AppleProRes422HQ ||
+      codecType == kCMVideoCodecType_AppleProRes422LT ||
+      codecType == kCMVideoCodecType_AppleProRes422Proxy ||
+      codecType == kCMVideoCodecType_AppleProRes4444 ||
+      codecType == kCMVideoCodecType_AppleProRes4444XQ) {
+    return VideoCodecType::kVideoCodecTypeProRes;
   }
   return VideoCodecType::kVideoCodecTypeInvalid;
 }
@@ -637,6 +726,10 @@ std::string mimeTypeOfVideoCodec(const VideoCodecType codecType) {
       return MimeTypes::VIDEO_MP4V;
     case VideoCodecType::kVideoCodecTypeVP9:
       return MimeTypes::VIDEO_VP9;
+    case VideoCodecType::kVideoCodecTypeVP8:
+      return MimeTypes::VIDEO_VP8;
+    case VideoCodecType::kVideoCodecTypeProRes:
+      return MimeTypes::VIDEO_PRORES;
     case VideoCodecType::kVideoCodecTypeDolbyVision:
       return MimeTypes::VIDEO_DOLBY_VISION;
     default:
@@ -1254,7 +1347,29 @@ CMFormatDescriptionRef createVideoFormatDescription(const MediaFormat& format) {
   if (codecType == VideoCodecType::kVideoCodecTypeInvalid) {
     codecType = MediaUtils::convertToVideoCodecType(format.getMimeType());
   }
-  const auto platformType = toCMVideoCodecType(codecType);
+  auto platformType = toCMVideoCodecType(codecType);
+  if (codecType == VideoCodecType::kVideoCodecTypeProRes) {
+    // One coral codec type covers the six ProRes sample entries. VideoToolbox needs the profile
+    // that names the actual bitstream: describing an HQ stream as plain 422 makes the decoder
+    // reject every packet. The MP4/MOV extractor records the sample entry fourcc in `codecs`, so
+    // use it when it names a ProRes profile and fall back to plain 422 otherwise.
+    const std::string& codecs = format.getCodecs();
+    if (codecs.size() == 4) {
+      const auto tag =
+        (static_cast<uint32_t>(static_cast<unsigned char>(codecs[0])) << 24) |
+        (static_cast<uint32_t>(static_cast<unsigned char>(codecs[1])) << 16) |
+        (static_cast<uint32_t>(static_cast<unsigned char>(codecs[2])) << 8) |
+        static_cast<uint32_t>(static_cast<unsigned char>(codecs[3]));
+      if (tag == kCMVideoCodecType_AppleProRes422Proxy ||
+          tag == kCMVideoCodecType_AppleProRes422LT ||
+          tag == kCMVideoCodecType_AppleProRes422 ||
+          tag == kCMVideoCodecType_AppleProRes422HQ ||
+          tag == kCMVideoCodecType_AppleProRes4444 ||
+          tag == kCMVideoCodecType_AppleProRes4444XQ) {
+        platformType = static_cast<CMVideoCodecType>(tag);
+      }
+    }
+  }
   const auto width = format.getWidth() > 0 ? format.getWidth() : 0;
   const auto height = format.getHeight() > 0 ? format.getHeight() : 0;
   if (platformType == 0) {

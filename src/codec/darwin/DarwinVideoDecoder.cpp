@@ -621,12 +621,17 @@ void DarwinVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputB
     return;
   }
 
-  // The samples of the framework's extractors are Annex B or AVCC; the session holds AVCC with four
-  // byte lengths, which is also what the format description was built with. A sample which already
-  // has that shape is passed through untouched, so that a small NAL is not mistaken for the start
-  // code of an Annex B sample; every other form is converted.
+  // H.264 and HEVC samples of the framework's extractors are Annex B or AVCC; the session holds
+  // AVCC with four byte lengths, which is also what the format description was built with. A sample
+  // which already has that shape is passed through untouched, so that a small NAL is not mistaken
+  // for the start code of an Annex B sample; every other form is converted. Other codecs (ProRes,
+  // AV1, VP9, MPEG, H.263) are not NAL unit streams: their samples go to VideoToolbox unchanged.
   std::vector<uint8_t> converted;
-  if (!isFourByteLengthPrefixed(sampleData, sampleSize)) {
+  const auto codecType = CMFormatDescriptionGetMediaSubType(mFormatDescription);
+  const bool nals =
+    codecType == kCMVideoCodecType_H264 || codecType == kCMVideoCodecType_HEVC ||
+    codecType == kCMVideoCodecType_DolbyVisionHEVC;
+  if (nals && !isFourByteLengthPrefixed(sampleData, sampleSize)) {
     converted = darwin::toLengthPrefixed(sampleData, sampleSize, 4);
     if (converted.empty()) {
       MINILOG_ERROR("the video decoder rejected a malformed sample of {} bytes", sampleSize);
