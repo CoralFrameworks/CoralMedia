@@ -25,8 +25,10 @@
 #     `update = none` for exactly that reason, which is also why the standalone bootstrap above
 #     overrides the strategy per submodule.
 #
-# FFmpeg is optional and off by default; -DCORAL_SUPPORTS_FFMPEG=ON adds the ffcodec module, which
-# needs the prebuilt package under third_party/ffmpeg.
+# FFmpeg is optional. It is the platform codec backend on Linux, so it defaults on there; on the
+# platforms with their own codec API (Windows Media Foundation, Apple VideoToolbox) it stays off by
+# default. -DCORAL_SUPPORTS_FFMPEG=ON adds the ffcodec module, which needs the prebuilt package
+# under third_party/ffmpeg.
 
 cmake_minimum_required(VERSION 3.19)
 project(CoralMedia LANGUAGES CXX)
@@ -122,7 +124,11 @@ endif ()
 # ==================================================================================================
 # The application root sets these before adding the framework; the defaults here match it so a standalone
 # checkout works without a cache file.
-option(CORAL_SUPPORTS_FFMPEG "Build the FFmpeg-backed ffcodec module" OFF)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  option(CORAL_SUPPORTS_FFMPEG "Build the FFmpeg-backed ffcodec module" ON)
+else ()
+  option(CORAL_SUPPORTS_FFMPEG "Build the FFmpeg-backed ffcodec module" OFF)
+endif ()
 
 # ==================================================================================================
 # Test fixtures

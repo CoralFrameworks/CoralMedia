@@ -35,6 +35,12 @@
 
 #endif
 
+#if defined(__linux__)
+
+#include "linux/LinuxPlatformCodec.h"
+
+#endif
+
 namespace coral {
 
 namespace {
@@ -67,6 +73,13 @@ bool BuiltinMuxerFactory::isSupportMuxerFormat(MuxerFormat muxerFormat) {
     return true;
   }
 #endif
+#if defined(__linux__)
+  if (auto factory = linux_platform::createMuxerFactory()) {
+    if (factory->isSupportMuxerFormat(muxerFormat)) {
+      return true;
+    }
+  }
+#endif
   return false;
 }
 
@@ -84,6 +97,12 @@ std::unique_ptr<AVMediaMuxer> BuiltinMuxerFactory::createMuxer() {
 
 #if defined(__APPLE__)
   return std::make_unique<DarwinMediaMuxer>();
+#endif
+
+#if defined(__linux__)
+  if (auto factory = linux_platform::createMuxerFactory()) {
+    return factory->createMuxer();
+  }
 #endif
 
   return {};

@@ -63,6 +63,16 @@ public:
  */
 std::unique_ptr<AudioCodecFactory> CreateBuiltinAudioCodecFactory();
 
+/**
+ * Creates the factory of the FFmpeg-backed audio codecs, or null when the build has no FFmpeg.
+ *
+ * <p>On Linux the FFmpeg codecs are the platform backend: the built-in factory delegates to this
+ * factory when the framework is configured with FFmpeg. The factory only creates software codecs;
+ * a hardware request is the caller's way of selecting the platform factory, which for audio is the
+ * same software encoder on a platform without a hardware audio codec API.
+ */
+std::unique_ptr<AudioCodecFactory> CreateFfmpegAudioCodecFactory();
+
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
@@ -112,6 +122,19 @@ public:
  * Creates a new factory that can create the built-in types of VideoCodec
  */
 std::unique_ptr<VideoCodecFactory> CreateBuiltinVideoCodecFactory();
+
+/**
+ * Creates the factory of the FFmpeg-backed software video codecs, or null when the build has no
+ * FFmpeg.
+ */
+std::unique_ptr<VideoCodecFactory> CreateFfmpegVideoCodecFactory();
+
+/**
+ * Creates the factory of the FFmpeg-backed hardware video codecs (VAAPI/QSV/NVENC on Linux), or
+ * null when the build has no FFmpeg. It is the Linux counterpart of the platform video codec
+ * factories of the other platforms.
+ */
+std::unique_ptr<VideoCodecFactory> CreateFfmpegPlatformVideoCodecFactory();
 
 } // namespace coral
 

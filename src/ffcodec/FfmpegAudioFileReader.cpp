@@ -65,6 +65,11 @@ FfmpegAudioFileReader::~FfmpegAudioFileReader() {
   mCachePacket.reset();
 }
 
+std::unique_ptr<AudioFileReader> CreateFfmpegAudioFileReader(const std::string& inputUrl) {
+  auto reader = FfmpegAudioFileReader::sniff(inputUrl);
+  return std::unique_ptr<AudioFileReader>(reader.release());
+}
+
 int64_t FfmpegAudioFileReader::getSampleLength() const {
   return mSampleLength;
 }

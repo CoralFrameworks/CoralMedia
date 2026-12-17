@@ -28,10 +28,11 @@ FfmpegVideoCodecFactory::FfmpegVideoCodecFactory() = default;
 FfmpegVideoCodecFactory::~FfmpegVideoCodecFactory() = default;
 
 bool FfmpegVideoCodecFactory::isSupportedCodec(const VideoCodecType codecType, bool decoder) {
-  // This factory is the software path. On Linux a package built with VAAPI/NVENC contains H.264 /
-  // HEVC hardware encoders but no LGPL software H.264/HEVC encoder; reporting those as software
-  // would let the launcher promise an encoder that avcodec_find_encoder() cannot produce. The
-  // hardware codecs are reported by FfmpegPlatformVideoCodecFactory instead.
+  // This factory is the software path. A package may contain H.264/HEVC hardware encoders without
+  // a CPU encoder; reporting those hardware wrappers as software would let the launcher promise an
+  // encoder that the software factory cannot create. The Linux package adds OpenH264/Kvazaar (or a
+  // replacement package may add libx264/libx265), which this probe only reports when a CPU encoder
+  // is actually registered. The hardware codecs are reported by FfmpegPlatformVideoCodecFactory.
   //
   // FFmpeg has no Dolby Vision decoder. Mapping the mime type to HEVC would decode only a base
   // layer, and a profile 5 file has none (the result would be a green/purple picture). Reporting
@@ -72,6 +73,10 @@ FfmpegVideoCodecFactory::createVideoEncoder(const VideoCodecType codecType, cons
     return {};
   }
   return std::make_unique<FfmpegVideoEncoder>();
+}
+
+std::unique_ptr<VideoCodecFactory> CreateFfmpegVideoCodecFactory() {
+  return std::make_unique<FfmpegVideoCodecFactory>();
 }
 
 } // namespace coral

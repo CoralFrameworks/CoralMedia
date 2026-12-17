@@ -59,7 +59,11 @@ get_filename_component(CORAL_MEDIA_REPO_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOL
 # ==================================================================================================
 # Declared here as well as in the root CMakeLists so that a project which includes this file before
 # adding the framework configures the same feature set. `option()` keeps a value the caller supplied.
-option(CORAL_SUPPORTS_FFMPEG "Build the FFmpeg-backed ffcodec module" OFF)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  option(CORAL_SUPPORTS_FFMPEG "Build the FFmpeg-backed ffcodec module" ON)
+else ()
+  option(CORAL_SUPPORTS_FFMPEG "Build the FFmpeg-backed ffcodec module" OFF)
+endif ()
 
 # ==================================================================================================
 # Platform switches

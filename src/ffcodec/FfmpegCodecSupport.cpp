@@ -106,9 +106,9 @@ bool hasHardwareConfigFor(const AVCodecID id, const AVHWDeviceType type) {
 
 /**
  * Finds a decoder/encoder that runs on the CPU. Hardware wrappers are excluded by their capability
- * flags: the FFmpeg package contains h264_nvenc/h264_vaapi/h264_qsv but no software H.264 encoder,
- * and reporting those as "software" is what made the launcher promise an encoder that did not
- * exist.
+ * flags: a package may contain h264_nvenc/h264_vaapi/h264_qsv and a software encoder such as
+ * libopenh264. Reporting a hardware wrapper as "software" is what made the launcher promise an
+ * encoder that did not exist.
  */
 const AVCodec* findSoftwareCodec(const AVCodecID id, const bool encoder) {
   if (id == AV_CODEC_ID_NONE) return nullptr;
@@ -243,6 +243,30 @@ bool isSoftwareDecoderAvailable(const VideoCodecType codecType) {
 
 bool isSoftwareEncoderAvailable(const VideoCodecType codecType) {
   return findSoftwareCodec(codecIdFor(codecType), true) != nullptr;
+}
+
+std::string selectSoftwareEncoder(const VideoCodecType codecType) {
+  const AVCodecID id = codecIdFor(codecType);
+  if (id == AV_CODEC_ID_NONE) return {};
+  const auto exists = [](const char* name) {
+    return avcodec_find_encoder_by_name(name) != nullptr;
+  };
+  // The permissive OpenH264/Kvazaar libraries are the encoders shipped in the Linux package; a
+  // replacement package may carry libx264/libx265 instead. Prefer the x264/x265 names when both
+  // are present, but never fall through to the hardware wrappers here: the software factory must
+  // only select an encoder that runs on the CPU.
+  if (id == AV_CODEC_ID_H264) {
+    if (exists("libx264")) return "libx264";
+    if (exists("libopenh264")) return "libopenh264";
+  } else if (id == AV_CODEC_ID_HEVC) {
+    if (exists("libx265")) return "libx265";
+    if (exists("libkvazaar")) return "libkvazaar";
+  } else if (id == AV_CODEC_ID_PRORES) {
+    if (exists("prores_ks")) return "prores_ks";
+    if (exists("prores")) return "prores";
+  }
+  const AVCodec* codec = findSoftwareCodec(id, true);
+  return codec != nullptr ? codec->name : std::string{};
 }
 
 bool isHardwareDecoderAvailable(const VideoCodecType codecType) {

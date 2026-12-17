@@ -160,6 +160,11 @@ public:
  */
 std::unique_ptr<MediaMuxerFactory> CreateBuiltinMuxerFactory();
 
+/**
+ * Creates the factory of the FFmpeg-backed muxer, or null when the build has no FFmpeg.
+ */
+std::unique_ptr<MediaMuxerFactory> CreateFfmpegMuxerFactory();
+
 } // namespace coral
 
 #endif // CORAL_CODEC_MUXER_H

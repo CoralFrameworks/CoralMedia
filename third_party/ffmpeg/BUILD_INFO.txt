@@ -6,7 +6,8 @@ License:                 LGPL-2.1-or-later (built without --enable-gpl/--enable-
 Android:                 NDK r27c, API 21, arm64-v8a + armeabi-v7a
                          one libffmpeg.so per ABI, built without NEON assembly
 Windows x64:             MSYS2/MinGW-w64 gcc 16.2, shared DLLs + import libraries
-Linux x86_64:            GCC 15.2 (Ubuntu), shared libav*/libsw* libraries, libdav1d enabled
+Linux x86_64:            shared libav*/libsw* libraries, libdav1d, plus OpenH264/Kvazaar
+                         software encoder runtime libraries (see the Linux rebuild sections)
 AV1:                     libdav1d on Windows and Linux; the Android build uses the platform
                          AV1 decoder because FFmpeg 9's native AV1 decoder is hardware-only
 Packages:                the trees in this directory are the assets of the `v9.1` release
@@ -30,8 +31,8 @@ the same FFmpeg 9.1 source with the FfmpegBuilder scripts of this workspace:
   open the QSV device and the capability probe reports QSV as unavailable;
 - The LGPL software encoders (`aac`, `ac3`, `alac`, `flac`, `h263`, `mpeg2video`, `mpeg4`, `pcm`,
   `prores`, `vorbis`) and the muxers (`mp4`, `mov`, `matroska`, `webm`, `mpegts`, `3gp`, `avi`,
-  `ogg`, `flac`, `wav`, raw H.263/H.264) are included. H.264/HEVC software encoding is not: x264 and
-  x265 are GPL and would change the license of the package;
+  `ogg`, `flac`, `wav`, raw H.263/H.264) are included. That rebuild predates the OpenH264/Kvazaar
+  software encoders added by the later Linux section below;
 - ffnvcodec is pinned to `n12.2.72.0` (NVENC API 12.2), which works with the 535+ driver baseline;
   building against a newer header makes NVENC fail at open time on older drivers with "driver does
   not support the required nvenc API version";
@@ -52,24 +53,6 @@ Built from the same FFmpeg 9.1 source with `FfmpegBuilder/scripts/build-macos.sh
 - Hardware acceleration stays on the platform VideoToolbox path; the FFmpeg package is the software
   fallback for Matroska/WebM, VP8/VP9/AV1, Ogg/Opus/Vorbis and MPEG-PS.
 
-## Linux x86_64 rebuild (2026-12-12)
-
-Rebuilt from the same FFmpeg 9.1 source with `FfmpegBuilder/scripts/build-linux.sh` after a Windows
-checkout had materialised the package's git symlinks as text files:
-
-- Toolchain: Debian 13 gcc 14.2.0, nasm 2.16.03, libva 2.22, libdav1d 1.5.1, ffnvcodec headers;
-- Configure: `--enable-vaapi --enable-ffnvcodec --enable-cuda-llvm --enable-nvdec`, shared LGPL
-  build, the decoder/demuxer/parser list in `configure-flags.txt`;
-- The libraries reference at most `GLIBC_2.35` symbols;
-- `libavcodec.so.63.24.100` sha256 is `ccd779b65ec8a504a75f90bc75fa183774b68a84be0f90c9f735fc845dffd187`;
-  it is byte-identical to the previous checked-in build, so the rebuild is reproducible;
-- NVDEC was verified with the player (`hardware video decoder: cuda`) and the 10-minute soak below.
-
-The package's linker names (`libavcodec.so`, `libavcodec.so.63`, ...) are git symlinks. If a checkout
-reports "is not an ELF library", restore them with `git config core.symlinks true` and
-`git checkout -- frameworks/CoralMedia/third_party/ffmpeg`; `app/CMakeLists.txt` now rejects a
-text-file package at configure time.
-
 ## Windows x64 rebuild (2026-12-16)
 
 Rebuilt from FFmpeg 9.1 with `FfmpegBuilder/scripts/build-windows-msys2.sh` to restore the
@@ -83,3 +66,42 @@ LGPL ProRes encoders in the checked-in Windows package:
   profile when the format carries no ProRes profile;
 - Verified by `AssetExportSessionTest.ExportsAProResPresetWhenAnEncoderIsAvailable` in the Windows
   FFmpeg build: the MP4 contains the `apcn` sample entry and its ProRes frames decode.
+
+## Linux x86_64 rebuild (2026-12-17)
+
+Rebuilt from FFmpeg 9.1 with `FfmpegBuilder/scripts/build-linux.sh` so the checked-in Linux tree has
+the same ProRes encoders as the Windows package. The script already enables `prores,prores_ks`; the
+previous Linux tree predated that change.
+
+- Toolchain: Debian 13 gcc 14.2.0, nasm, libva 2.22, libdav1d 1.5.1, libvpl 2.14, ffnvcodec
+  `n12.2.72.0`;
+- Configure: the shared LGPL build with `--enable-vaapi --enable-libvpl --enable-ffnvcodec
+  --enable-cuda-llvm --enable-nvdec --enable-nvenc --enable-libdav1d`; the encoder list now
+  contains `prores` and `prores_ks` together with the VAAPI/QSV/NVENC encoders;
+- The libraries reference at most `GLIBC_2.35` symbols;
+- `libavcodec.so.63.24.100` sha256 is
+  `dfa1a600765c1b94d0a93ed3afaa7da1ee3f74c3b8a5c64f4079c6cb821520cd`;
+- Verified by `AssetExportSessionTest.ExportsAProResPresetWhenAnEncoderIsAvailable` on Linux with
+  the rebuilt tree: the MP4 contains the `apcn` sample entry and its ProRes frames decode.
+
+## Linux x86_64 rebuild (2026-12-17, OpenH264/Kvazaar software encoders)
+
+Rebuilt from FFmpeg 9.1 to give the Linux package CPU H.264/HEVC encoding without changing the FFmpeg
+license. x264/x265 remain excluded because they are GPL. The package now also carries the
+permissively licensed OpenH264 (BSD-2-Clause) and Kvazaar (BSD-3-Clause) runtime libraries, plus
+Crypto++ (Boost) when Kvazaar links it; their license texts are in the package's `LICENSES/`.
+
+- Toolchain: Debian 13 gcc 14.2.0, nasm, libva 2.22, libdav1d 1.5.1, libvpl 2.14, ffnvcodec
+  `n12.2.72.0`, libopenh264 2.6.0, libkvazaar 2.3.1, libcrypto++ 8.9.0;
+- Configure adds `--enable-libopenh264 --enable-libkvazaar` to the previous hardware-enabled
+  shared LGPL build; `libavcodec.so.63.24.100` now contains `libopenh264` and `libkvazaar` in
+  addition to the VAAPI/QSV/NVENC encoders;
+- The FFmpeg shared libraries carry a relative `$ORIGIN` RUNPATH, and the bundled `libkvazaar` is
+  patched to the same RUNPATH, so the encoder libraries resolve from the package directory without
+  an absolute path or an extra `LD_LIBRARY_PATH` entry;
+- `libavcodec.so.63.24.100` sha256 is
+  `8d4e48b86331a5e632dcc10874aa61151339f8f9f5c27307e25496e1dc780cf6`;
+- Verified by `AssetExportSessionTest.ExportsH264WithTheSoftwareEncoder` and
+  `AssetExportSessionTest.ExportsHEVCWithTheSoftwareEncoder` with `CORAL_HW_DECODE=off`: the
+  exports complete, the MP4 streams decode, and the H.264 output keeps the format's High profile
+  while the HEVC output is Kvazaar's Main profile.

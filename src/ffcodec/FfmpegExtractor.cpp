@@ -668,4 +668,8 @@ std::shared_ptr<AVMediaExtractor> FfmpegExtractorFactory::createExtractor(const 
   return FfmpegExtractor::createWithUrl(url);
 }
 
+std::shared_ptr<AVMediaExtractor> FfmpegExtractorFactory::createInputExtractor(const std::string &url) {
+  return FfmpegExtractor::createForInput(url);
+}
+
 } // namespace coral

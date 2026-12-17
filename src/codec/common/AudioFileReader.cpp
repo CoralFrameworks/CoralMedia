@@ -32,6 +32,10 @@
 #include "darwin/DarwinAudioFileReader.h"
 #endif
 
+#if defined(__linux__)
+#include "linux/LinuxPlatformCodec.h"
+#endif
+
 namespace coral {
 
 AudioFileReader::~AudioFileReader() = default;
@@ -59,6 +63,12 @@ AudioFileReader::CreateWithUrl(const std::string& inputUrl) {
 #if defined(__APPLE__)
   if (reader == nullptr) {
     reader = DarwinAudioFileReader::sniff(inputUrl);
+  }
+#endif
+
+#if defined(__linux__)
+  if (reader == nullptr) {
+    reader = linux_platform::createAudioFileReader(inputUrl);
   }
 #endif
 

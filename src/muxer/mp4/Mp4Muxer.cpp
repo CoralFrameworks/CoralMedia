@@ -959,7 +959,7 @@ void Mp4Muxer::writeTrack(BoxWriter& writer, const Track& track, const int64_t g
   const size_t stbl = writer.beginBox("stbl");
   const size_t stsd = writer.beginFullBox("stsd", 0, 0);
   writer.u32(1);
-  writeSampleEntry(writer, track.codec, *track.format);
+  writeSampleEntry(writer, track.codec, *track.format, mOptions.quickTimeMovie);
   writer.endBox(stsd);
 
   track.table.writeStts(writer);

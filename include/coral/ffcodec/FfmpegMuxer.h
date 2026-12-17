@@ -22,6 +22,7 @@
 #include "private/ffcodec/FfmpegUtils.h"
 
 #include <memory>
+#include <vector>
 
 namespace coral {
 
@@ -73,6 +74,10 @@ private:
   std::string mOutputUrl;
   std::unique_ptr<AVFormatContext, AVFormatContextDeleter> pFormatContext;
   std::unique_ptr<AVPacket, AVPacketDeleter> mCachePacket;
+  /** The last DTS written per stream, or AV_NOPTS_VALUE before the first packet. */
+  std::vector<int64_t> mLastDts;
+  /** Whether the samples of a stream arrive in decode order with reordered presentation times. */
+  std::vector<uint8_t> mTrackReordering;
 };
 
 class FfmpegMuxerFactory final : public MediaMuxerFactory {

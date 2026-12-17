@@ -43,6 +43,12 @@
 
 #endif
 
+#if defined(__linux__)
+
+#include "linux/LinuxPlatformCodec.h"
+
+#endif
+
 #include <minilog/log.h>
 
 namespace coral {
@@ -98,6 +104,11 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
       return true;
     }
 #endif
+#if defined(__linux__)
+    if (linux_platform::isVideoCodecSupported(codecType, true)) {
+      return true;
+    }
+#endif
   } else {
 #if defined(__APPLE__)
     // VideoToolbox provides the encoders of the platform.
@@ -118,6 +129,11 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
     GUID subType{};
     if (WmfMediaUtils::videoCodecTypeToSubtype(codecType, subType) &&
         WmfMediaUtils::isTransformAvailable(true, subType, false, true)) {
+      return true;
+    }
+#endif
+#if defined(__linux__)
+    if (linux_platform::isVideoCodecSupported(codecType, false)) {
       return true;
     }
 #endif
@@ -185,6 +201,10 @@ VideoCodecFactoryImpl::createVideoDecoder(const VideoCodecType codecType,
   return std::make_unique<WmfVideoDecoder>();
 #endif
 
+#if defined(__linux__)
+  return linux_platform::createVideoDecoder(codecType, manufacturer, secure);
+#endif
+
   return nullptr;
 }
 
@@ -233,6 +253,10 @@ VideoCodecFactoryImpl::createVideoEncoder(const VideoCodecType codecType, const 
     return nullptr;
   }
   return std::make_unique<WmfVideoEncoder>(codecType);
+#endif
+
+#if defined(__linux__)
+  return linux_platform::createVideoEncoder(codecType, manufacturer, surfaceHolder);
 #endif
 
   return nullptr;

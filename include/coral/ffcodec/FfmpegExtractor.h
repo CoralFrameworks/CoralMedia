@@ -187,6 +187,8 @@ public:
   ~FfmpegExtractorFactory() override;
 
   std::shared_ptr<AVMediaExtractor> createExtractor(const std::string& url, bool platform) override;
+
+  std::shared_ptr<AVMediaExtractor> createInputExtractor(const std::string& url) override;
 };
 
 } // namespace coral

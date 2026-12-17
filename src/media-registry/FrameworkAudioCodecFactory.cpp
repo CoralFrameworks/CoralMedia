@@ -65,7 +65,11 @@ FrameworkAudioCodecFactory::createEncoder(const AudioFormatType codecType, const
     encoder = builtinFactory->createEncoder(codecType, manufacturer);
   }
   if (!encoder && softwareFactory && softwareFactory->isSupportedCodec(codecType, false)) {
-    return softwareFactory->createEncoder(codecType, manufacturer);
+    // The software factory only creates software encoders. Passing the original kHardware made
+    // the fallback return null instead of using the software encoder (for example AAC on Linux,
+    // which the shared codec utilities classify as hardware because the other platforms have a
+    // hardware audio encoder). The fallback is therefore an explicit software request.
+    return softwareFactory->createEncoder(codecType, CodecManufacturer::kSoftware);
   }
   return encoder;
 }

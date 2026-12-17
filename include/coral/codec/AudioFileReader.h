@@ -120,6 +120,12 @@ private:
   static void logError(ErrCode code, const char* errorMsg, const char* description);
 };
 
+/**
+ * Creates the FFmpeg-backed audio file reader, or null when the build has no FFmpeg or the media
+ * cannot be opened.
+ */
+std::unique_ptr<AudioFileReader> CreateFfmpegAudioFileReader(const std::string& inputUrl);
+
 } // namespace coral
 
 #endif // CORAL_CODEC_AUDIO_FILE_READER_H

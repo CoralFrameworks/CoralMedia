@@ -47,4 +47,8 @@ FfmpegAudioCodecFactory::createEncoder(const AudioFormatType codecType, const Co
   return std::make_unique<FfmpegAudioEncoder>();
 }
 
+std::unique_ptr<AudioCodecFactory> CreateFfmpegAudioCodecFactory() {
+  return std::make_unique<FfmpegAudioCodecFactory>();
+}
+
 } // namespace coral

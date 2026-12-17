@@ -35,6 +35,12 @@
 
 #endif
 
+#if defined(__linux__)
+
+#include "linux/LinuxPlatformCodec.h"
+
+#endif
+
 namespace coral {
 
 AVMediaExtractor::~AVMediaExtractor() noexcept = default;
@@ -151,6 +157,11 @@ BuiltinExtractorFactory::createPlatformExtractor(const std::string& url) {
   // the AVFoundation asset reader based extractor
   return DarwinMediaExtractor::createWithUrl(url);
 
+#elif defined(__linux__)
+
+  // Linux has no OS demuxer: FFmpeg is the platform extractor.
+  return linux_platform::createExtractor(url, true);
+
 #else
 
   // unknown platform implementation
@@ -182,6 +193,11 @@ BuiltinExtractorFactory::createInputExtractor(const std::string& url) {
   // The source reader of the media foundation is created over the input of the reader, see
   // WmfExtractorByteStream, so the extractor reads the media the reader owns.
   return WmfMediaExtractor::createForInput(url);
+
+#elif defined(__linux__)
+
+  // The FFmpeg extractor can read the media of the reader, over the input it is given.
+  return linux_platform::createInputExtractor(url);
 
 #else
 

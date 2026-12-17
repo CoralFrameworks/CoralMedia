@@ -61,6 +61,12 @@ FfmpegVideoDecoder::FfmpegVideoDecoder(const bool preferHardware) {
 }
 
 FfmpegVideoDecoder::~FfmpegVideoDecoder() {
+  // Same ownership rule as the audio decoder: a frame lease may be the last reference, and the
+  // destructor then runs without a preceding stop(). Join the decode thread before releasing the
+  // codec context so the thread cannot outlive its members.
+  if (decoder) {
+    decoder->release();
+  }
   decoder.reset();
 }
 

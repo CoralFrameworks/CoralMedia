@@ -61,6 +61,12 @@ FfmpegAudioDecoder::FfmpegAudioDecoder(int numInputBuffers, int numOutputBuffers
 }
 
 FfmpegAudioDecoder::~FfmpegAudioDecoder() {
+  // The decoder thread is owned by the SimpleDecoder. A frame lease can destroy the decoder on an
+  // arbitrary thread after the renderer dropped its reference without calling stop(), so the
+  // destructor has to join the thread before the members are released.
+  if (decoder) {
+    decoder->release();
+  }
   decoder.reset();
 }
 

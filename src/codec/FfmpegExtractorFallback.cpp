@@ -14,21 +14,36 @@
  * limitations under the License.
  */
 
+#include <coral/codec/AudioFileReader.h>
+#include <coral/codec/MediaCodecFactory.h>
 #include <coral/codec/MediaExtractor.h>
+#include <coral/codec/MediaMuxer.h>
 
 #include <memory>
 
 namespace coral {
 
 /**
- * The FFmpeg extractor factory of a build without the FFmpeg module.
+ * The FFmpeg-backed factories of a build without the FFmpeg module.
  *
- * <p>`ProgressiveMediaSource` asks for the factory when it sees an MPEG program stream, because the
- * platform path of a `.mpg` is FFmpeg's demuxer. A build without `ffcodec` (for example the macOS
- * build before its FFmpeg package exists) still has to link that call, and the module's own
- * `MpegPsExtractor` remains the fallback, so the factory simply reports that it is unavailable.
+ * <p>`ProgressiveMediaSource` asks for the extractor factory when it sees an MPEG program stream,
+ * because the platform path of a `.mpg` is FFmpeg's demuxer, and the Linux platform codec backend
+ * asks for every FFmpeg factory. A build without `ffcodec` still has to link those calls: the
+ * module's own extractors and the common codecs remain the fallback, so the factories simply
+ * report that they are unavailable.
  */
-std::unique_ptr<ExtractorFactory> CreateFfmpegExtractorFactory() {
+std::unique_ptr<ExtractorFactory> CreateFfmpegExtractorFactory() { return nullptr; }
+
+std::unique_ptr<AudioCodecFactory> CreateFfmpegAudioCodecFactory() { return nullptr; }
+
+std::unique_ptr<VideoCodecFactory> CreateFfmpegVideoCodecFactory() { return nullptr; }
+
+std::unique_ptr<VideoCodecFactory> CreateFfmpegPlatformVideoCodecFactory() { return nullptr; }
+
+std::unique_ptr<MediaMuxerFactory> CreateFfmpegMuxerFactory() { return nullptr; }
+
+std::unique_ptr<AudioFileReader> CreateFfmpegAudioFileReader(const std::string& inputUrl) {
+  static_cast<void>(inputUrl);
   return nullptr;
 }
 

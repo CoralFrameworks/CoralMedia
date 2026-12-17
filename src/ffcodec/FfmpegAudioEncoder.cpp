@@ -272,7 +272,8 @@ bool FfmpegAudioEncoder::initEncoder() {
 
   pCodecContext->sample_rate = mediaFormat->getSampleRate();
   ffSetChannels(pCodecContext.get(), mediaFormat->getChannelCount());
-  pCodecContext->bit_rate = Definitions::DEFAULT_AUDIO_BITRATE;
+  const int averageBitrate = mediaFormat->getAverageBitrate();
+  pCodecContext->bit_rate = averageBitrate > 0 ? averageBitrate : Definitions::DEFAULT_AUDIO_BITRATE;
   pCodecContext->sample_fmt = ffFirstSampleFormat(codec);
   pCodecContext->time_base = AVRational{1, pCodecContext->sample_rate};
   pCodecContext->err_recognition = AV_EF_IGNORE_ERR;
@@ -305,6 +306,7 @@ void FfmpegAudioEncoder::prepareCodecConfig() {
       && pCodecContext->extradata_size > 0) {
     auto outputBuffer = dequeueAvailableOutputBuffer();
     outputBuffer->clear();
+    outputBuffer->ensureSpaceForWrite(static_cast<size_t>(pCodecContext->extradata_size));
     outputBuffer->setFlags(AVBufferFlags::kCodecConfig);
     outputBuffer->timeUs(0);
     auto outputData = outputBuffer->data();
@@ -382,6 +384,7 @@ bool FfmpegAudioEncoder::encodeFrame(AVFrame *frame) {
   } else {
     auto buffer = dequeueAvailableOutputBuffer();
     buffer->clear();
+    buffer->ensureSpaceForWrite(static_cast<size_t>(packet->size));
     if (packet->flags & AV_PKT_FLAG_KEY) {
       buffer->setFlags(AVBufferFlags::kKeyFrame);
     }

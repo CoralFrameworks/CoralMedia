@@ -91,8 +91,13 @@ std::vector<uint8_t> annexBToLengthPrefixed(const uint8_t* data, size_t size);
 /** Wraps the cc_data of a caption sample in the `cdat` box of a `c608`/`c708` sample entry. */
 std::vector<uint8_t> wrapCaptionSample(const uint8_t* data, size_t size);
 
-/** Writes the `stsd` sample entry for a track. */
-void writeSampleEntry(BoxWriter& writer, Codec codec, const MediaFormat& format);
+/**
+ * Writes the `stsd` sample entry for a track.
+ *
+ * @param quickTime write the QuickTime dialect when the container is a QuickTime movie; linear
+ *                  PCM then uses the `lpcm` version-2 sample description.
+ */
+void writeSampleEntry(BoxWriter& writer, Codec codec, const MediaFormat& format, bool quickTime = false);
 
 } // namespace mp4
 } // namespace muxer

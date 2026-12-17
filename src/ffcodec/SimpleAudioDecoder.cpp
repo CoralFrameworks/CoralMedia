@@ -138,7 +138,7 @@ std::vector<uint8_t>
 SimpleAudioDecoder::getExtraData(
     const std::string& mimeType, const std::vector<std::vector<uint8_t>>& initializationData) {
   if (mimeType == MimeTypes::AUDIO_AAC || mimeType == MimeTypes::AUDIO_OPUS) {
-    return initializationData[0];
+    return initializationData.empty() ? std::vector<uint8_t>{} : initializationData[0];
   }
   if (mimeType == MimeTypes::AUDIO_ALAC) {
     return getAlacExtraData(initializationData);
@@ -156,6 +156,9 @@ SimpleAudioDecoder::getAlacExtraData(const std::vector<std::vector<uint8_t>>& in
   // an ALAC atom. See:
   // https://ffmpeg.org/doxygen/0.6/alac_8c.html
   // https://github.com/macosforge/alac/blob/master/ALACMagicCookieDescription.txt
+  if (initializationData.empty()) {
+    return {};
+  }
   auto const& magicCookie = initializationData[0];
   auto alacAtomLength = 12 + magicCookie.size();
   auto alacAtom = AVBlockBuffer(alacAtomLength);
@@ -175,6 +178,9 @@ SimpleAudioDecoder::getAlacExtraData(const std::vector<std::vector<uint8_t>>& in
 
 std::vector<uint8_t>
 SimpleAudioDecoder::getVorbisExtraData(const std::vector<std::vector<uint8_t>>& initializationData) {
+  if (initializationData.size() < 2) {
+    return {};
+  }
   auto const& header0 = initializationData[0];
   auto const& header1 = initializationData[1];
   auto extraData = std::vector<uint8_t>(header0.size() + header1.size() + 6);

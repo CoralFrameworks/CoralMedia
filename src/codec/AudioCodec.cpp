@@ -43,6 +43,12 @@
 
 #endif
 
+#if defined(__linux__)
+
+#include "linux/LinuxPlatformCodec.h"
+
+#endif
+
 #include "PcmAudioDecoder.h"
 
 namespace coral {
@@ -93,6 +99,11 @@ bool AudioCodecFactoryImpl::isSupportedCodec(const AudioFormatType codecType, bo
       return true;
     }
 #endif
+#if defined(__linux__)
+    if (linux_platform::isAudioCodecSupported(codecType, true)) {
+      return true;
+    }
+#endif
   } else {
 #if defined(__APPLE__)
     // AudioToolbox provides the encoders of the platform.
@@ -111,6 +122,11 @@ bool AudioCodecFactoryImpl::isSupportedCodec(const AudioFormatType codecType, bo
     GUID subType{};
     if (WmfMediaUtils::audioFormatTypeToSubtype(codecType, subType) &&
         WmfMediaUtils::isTransformAvailable(false, subType, false)) {
+      return true;
+    }
+#endif
+#if defined(__linux__)
+    if (linux_platform::isAudioCodecSupported(codecType, false)) {
       return true;
     }
 #endif
@@ -143,6 +159,12 @@ AudioCodecFactoryImpl::createDecoder(const std::string& mimeType, bool outputFlo
 #if defined(WINDOWS) || defined(WIN32)
   if (isSupportedCodec(MediaUtils::convertToAudioFormatType(mimeType), true)) {
     return std::make_unique<WmfAudioDecoder>(outputFloat);
+  }
+#endif
+
+#if defined(__linux__)
+  if (isSupportedCodec(MediaUtils::convertToAudioFormatType(mimeType), true)) {
+    return linux_platform::createAudioDecoder(mimeType, outputFloat);
   }
 #endif
 
@@ -180,6 +202,10 @@ AudioCodecFactoryImpl::createEncoder(const AudioFormatType codecType, const Code
   // manufacturer is not relevant for the system provided encoders.
   static_cast<void>(manufacturer);
   return std::make_unique<WmfAudioEncoder>(codecType);
+#endif
+
+#if defined(__linux__)
+  return linux_platform::createAudioEncoder(codecType, manufacturer);
 #endif
 
   return nullptr;

@@ -494,6 +494,15 @@ public:
   }
 
   /**
+   * Replaces the codec specific data list. Encoders use this to publish the parameter sets they
+   * actually produced (for example the SPS/PPS of a software H.264 encoder) so the track format
+   * handed to the muxer matches the encoded samples.
+   */
+  void setCsdList(std::vector<std::vector<uint8_t>> csdList) {
+    mCsdList = std::move(csdList);
+  }
+
+  /**
    * Returns the number of pixels if this is a video format whose {@link mWidth}
    * and {@link mHeight} are known, or {@link NO_VALUE} otherwise.
    */

@@ -35,6 +35,13 @@ namespace coral::ffmpeg_detail {
 
 [[nodiscard]] bool isSoftwareEncoderAvailable(VideoCodecType codecType);
 
+/**
+ * The software encoder FFmpeg should use for @p codecType, or an empty string when no software
+ * encoder is available. H.264 and HEVC can be supplied by the BSD-licensed OpenH264/Kvazaar
+ * libraries in the Linux package, or by libx264/libx265 in a replacement package.
+ */
+[[nodiscard]] std::string selectSoftwareEncoder(VideoCodecType codecType);
+
 [[nodiscard]] bool isHardwareDecoderAvailable(VideoCodecType codecType);
 
 [[nodiscard]] bool isHardwareEncoderAvailable(VideoCodecType codecType);

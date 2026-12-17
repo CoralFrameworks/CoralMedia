@@ -155,6 +155,15 @@ if (WIN32)
   )
 endif ()
 
+if (LINUX)
+  # Linux has no OS codec API: the platform layer asks the FFmpeg factories for the codecs,
+  # containers and audio files. It lives with the codec module so the built-in factories use it
+  # exactly like the Media Foundation and VideoToolbox layers of the other platforms.
+  list(APPEND SRCS
+      ${CMAKE_CURRENT_SOURCE_DIR}/linux/LinuxPlatformCodec.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/linux/LinuxPlatformCodec.h)
+endif ()
+
 # ==================================================================================================
 # Include and target definitions
 # ==================================================================================================
@@ -254,5 +263,4 @@ if (CORAL_BUILD_TESTS AND IS_HOST_PLATFORM)
   enable_testing()
   # (tests live in tests/<module> at the repository root now)
 endif ()
-
 

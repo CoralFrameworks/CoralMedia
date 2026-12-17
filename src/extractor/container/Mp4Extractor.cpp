@@ -156,6 +156,7 @@ constexpr uint32_t kAp4h = 0x61703468; // "ap4h"
 constexpr uint32_t kAp4x = 0x61703478; // "ap4x"
 constexpr uint32_t kSowt = 0x736F7774; // "sowt"
 constexpr uint32_t kTwos = 0x74776F73; // "twos"
+constexpr uint32_t kLpcm = 0x6C70636D; // "lpcm" (QuickTime linear PCM version 2)
 /** The sample entry of a 3GPP timed text track. */
 constexpr uint32_t kTx3g = 0x74783367; // "tx3g"
 /** The sample entry of a WebVTT track. */
@@ -385,7 +386,7 @@ uint64_t findChildBox(const AVDataBuffer& data, const uint64_t start, const uint
 }
 bool isAudioSampleEntry(const uint32_t type) {
   return type == kMp4a || type == kAc3 || type == kEc3 || type == kAc4 || type == kOpus ||
-         type == kFlac || type == kAlac || type == kSowt || type == kTwos;
+         type == kFlac || type == kAlac || type == kSowt || type == kTwos || type == kLpcm;
 }
 
 bool isVideoSampleEntry(const uint32_t type) {
@@ -441,6 +442,7 @@ std::string mimeTypeForSampleEntry(const uint32_t type) {
       return MimeTypes::AUDIO_ALAC;
     case kSowt:
     case kTwos:
+    case kLpcm:
       return MimeTypes::AUDIO_RAW;
     case kAvc1:
     case kAvc3:
@@ -1798,12 +1800,12 @@ void AVMp4Extractor::parseSampleEntry(AVDataBuffer& data, const uint64_t offset,
   } else if (version == 2) {
     // A version 2 sample entry stores the sample rate as a double precision value and the channel
     // count as a 32 bit value.
-    if (size < 60) {
+    if (size < 72) {
       return;
     }
-    description.sampleRate = static_cast<int>(loadDouble(data, offset + 28));
-    description.channelCount = static_cast<int>(loadUInt32(data, offset + 36));
-    childrenOffset = offset + 60;
+    description.sampleRate = static_cast<int>(loadDouble(data, offset + 40));
+    description.channelCount = static_cast<int>(loadUInt32(data, offset + 48));
+    childrenOffset = offset + 72;
   }
   const uint64_t childrenSize = end > childrenOffset ? end - childrenOffset : 0;
   parseAudioSampleEntryChildren(data, childrenOffset, childrenSize, version, description);
@@ -1830,7 +1832,8 @@ void AVMp4Extractor::parseSampleEntry(AVDataBuffer& data, const uint64_t offset,
       break;
     }
     case kSowt:
-    case kTwos: {
+    case kTwos:
+    case kLpcm: {
       description.supported = description.sampleRate > 0 && description.channelCount > 0;
       break;
     }

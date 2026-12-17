@@ -106,7 +106,7 @@ compile error.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `CORAL_BUILD_TESTS` | `ON` standalone / `OFF` as a subproject | Build the test suites |
-| `CORAL_SUPPORTS_FFMPEG` | `OFF` | Build the `ffcodec` module against the FFmpeg package |
+| `CORAL_SUPPORTS_FFMPEG` | `OFF` (Linux: `ON`) | Build the `ffcodec` module against the FFmpeg package; on Linux it is the platform codec backend |
 | `CORAL_FFMPEG_DIR` | auto | Directory that holds the FFmpeg package's `cmake/FFmpegConfig.cmake` |
 | `CORAL_BUILD_LIBRARY_SHARED` | `OFF` | Build one shared object instead of the static archive |
 | `CORAL_CORE_DIR` | `external/CoralCore` | Where the CoralCore checkout lives |
@@ -141,8 +141,11 @@ third_party/ffmpeg/
   cmake/FFmpegConfig.cmake    the FFmpeg::ffmpeg imported target
 ```
 
-The three package trees in this repository are the assets of the `v9.1` release, byte for byte, so a
-standalone build links the same binaries that CI validates and a user downloads.
+The Windows, Android and Apple package trees in this repository are the assets of the `v9.1`
+release, byte for byte, so a standalone build links the same binaries that CI validates and a user
+downloads. The checked-in Linux tree was rebuilt from the same FFmpeg 9.1 source with FfmpegBuilder's
+Linux script to include `prores_ks` and the OpenH264/Kvazaar software encoders;
+`third_party/ffmpeg/BUILD_INFO.txt` records the package and checksum.
 `scripts/fetch-ffmpeg-linux.sh` downloads the
 package from the FfmpegBuilder release (or accepts `CORAL_FFMPEG_DIR` / `FFMPEG_PACKAGE_URL`), verifies
 its checksum and prints the directory to pass as `CORAL_FFMPEG_DIR`; it is what CI uses, so a broken
@@ -155,7 +158,21 @@ CORAL_FFMPEG_DIR="$(./scripts/fetch-ffmpeg-linux.sh)" \
 
 The Linux shared libraries are LGPL-2.1-or-later and link `libdav1d.so.7` (the AV1 decoder). A program
 that ships them must put the package directory on `LD_LIBRARY_PATH` or install the libraries
-system-wide, and either depend on the distribution's `libdav1d7` or ship that library too.
+system-wide, and either depend on the distribution's `libdav1d7` or ship that library too. The
+checked-in Linux package also carries the BSD-licensed OpenH264 and Kvazaar runtime libraries (plus
+Crypto++ when Kvazaar links it) with their license texts; the FFmpeg libraries use a relative
+`$ORIGIN` RUNPATH so those files resolve next to them.
+
+Linux has no operating-system codec API comparable to Media Foundation or VideoToolbox, so FFmpeg
+is the platform backend there and `CORAL_SUPPORTS_FFMPEG` defaults on. `src/codec/linux` is the
+Linux platform layer: it keeps the built-in codec/extractor/muxer/audio-file factory contract and
+delegates to the FFmpeg factories (with VAAPI, QSV and NVENC for hardware codecs). A build that
+explicitly sets `CORAL_SUPPORTS_FFMPEG=OFF` on Linux keeps the portable container/codec code and has
+no platform video/audio codec backend. The checked-in Linux package contains both `prores` and
+`prores_ks` encoders and the BSD-licensed OpenH264 (`libopenh264`, H.264) and Kvazaar (`libkvazaar`,
+HEVC) software encoders, so H.264/HEVC export works without a GPU. x264/x265 are GPL and remain out
+of the LGPL package; the capability probe reports whichever software or hardware encoder the linked
+FFmpeg actually contains.
 
 ## Installing
 

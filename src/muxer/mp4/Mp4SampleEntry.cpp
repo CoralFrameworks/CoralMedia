@@ -803,7 +803,7 @@ std::vector<uint8_t> makeCodecSpecificBox(const Codec codec, const MediaFormat& 
   }
 }
 
-const char* sampleEntryFourcc(const Codec codec, const MediaFormat& format) {
+const char* sampleEntryFourcc(const Codec codec, const MediaFormat& format, const bool quickTime) {
   switch (codec) {
     case Codec::kH264:
       return "avc1";
@@ -849,7 +849,9 @@ const char* sampleEntryFourcc(const Codec codec, const MediaFormat& format) {
           return "apcn";
       }
     case Codec::kRawAudio:
-      return "sowt";
+      // Linear PCM in a QuickTime movie is the `lpcm` version-2 sample description, which is what
+      // the ProRes LPCM preset and AVAssetWriter write. MP4 uses the little-endian `sowt` entry.
+      return quickTime ? "lpcm" : "sowt";
     case Codec::kCea608:
       return "c608";
     case Codec::kCea708:
@@ -971,19 +973,68 @@ void writeMetadataSampleEntry(BoxWriter& writer, const char* fourcc) {
   writer.endBox(entry);
 }
 
+int lpcmBitsPerSample(const AudioSampleFormat sampleFormat) {
+  switch (sampleFormat) {
+    case AudioSampleFormat::kInt24:
+      return 24;
+    case AudioSampleFormat::kInt32:
+    case AudioSampleFormat::kFloat:
+      return 32;
+    case AudioSampleFormat::kInt16:
+    case AudioSampleFormat::kDefault:
+    case AudioSampleFormat::kInvalid:
+    default:
+      return 16;
+  }
+}
+
+uint32_t lpcmFormatFlags(const AudioSampleFormat sampleFormat) {
+  // CoreAudioTypes flags: little-endian, packed and either float or signed integer.
+  return sampleFormat == AudioSampleFormat::kFloat ? 9u : 12u;
+}
+
 void writeAudioSampleEntry(BoxWriter& writer, const char* fourcc, const MediaFormat& format,
         const std::vector<uint8_t>& codecSpecificBox) {
+  const AudioSampleFormat sampleFormat = format.getSampleFormat();
+  const int bitsPerSample = lpcmBitsPerSample(sampleFormat);
+  const uint32_t channelCount = static_cast<uint32_t>(std::max(0, format.getChannelCount()));
+  const bool lpcm = std::strcmp(fourcc, "lpcm") == 0;
   const size_t entry = writer.beginBox(fourcc);
   writer.zeros(6);
   writer.u16(1); // data reference index
-  writer.u16(0);
-  writer.u16(0);
-  writer.zeros(4);
-  writer.u16(static_cast<uint16_t>(std::max(0, format.getChannelCount())));
-  writer.u16(16); // sample size
-  writer.u16(0);
-  writer.u16(0);
-  writer.u32(static_cast<uint32_t>(std::max(0, format.getSampleRate())) << 16);
+  if (lpcm) {
+    // QuickTime SoundDescriptionV2 (version 2): the fixed-point fields are placeholders and the
+    // real sample rate and channel count follow as a double and a 32-bit value.
+    writer.u16(2); // version
+    writer.u16(0); // revision
+    writer.u32(0); // vendor
+    writer.u16(3); // the fixed channel-count field of a version-2 entry
+    writer.u16(16);
+    writer.u16(0xfffe); // compression id
+    writer.u16(0);
+    writer.u32(0x00010000);
+    writer.u32(72); // sizeOfStructOnly
+    const double sampleRate = static_cast<double>(std::max(0, format.getSampleRate()));
+    uint64_t rateBits = 0;
+    static_assert(sizeof(sampleRate) == sizeof(rateBits));
+    std::memcpy(&rateBits, &sampleRate, sizeof(rateBits));
+    writer.u64(rateBits);
+    writer.u32(channelCount);
+    writer.u32(0x7F000000);
+    writer.u32(static_cast<uint32_t>(bitsPerSample));
+    writer.u32(lpcmFormatFlags(sampleFormat));
+    writer.u32(channelCount * static_cast<uint32_t>(bitsPerSample / 8));
+    writer.u32(1); // LPCM frames per audio packet
+  } else {
+    writer.u16(0);
+    writer.u16(0);
+    writer.zeros(4);
+    writer.u16(static_cast<uint16_t>(channelCount));
+    writer.u16(16); // sample size
+    writer.u16(0);
+    writer.u16(0);
+    writer.u32(static_cast<uint32_t>(std::max(0, format.getSampleRate())) << 16);
+  }
   writer.bytes(codecSpecificBox);
   writer.endBox(entry);
 }
@@ -1252,8 +1303,9 @@ std::vector<uint8_t> wrapCaptionSample(const uint8_t* data, const size_t size) {
   return box;
 }
 
-void writeSampleEntry(BoxWriter& writer, const Codec codec, const MediaFormat& format) {
-  const char* fourcc = sampleEntryFourcc(codec, format);
+void writeSampleEntry(BoxWriter& writer, const Codec codec, const MediaFormat& format,
+    const bool quickTime) {
+  const char* fourcc = sampleEntryFourcc(codec, format, quickTime);
   if (fourcc[0] == '\0') {
     return;
   }

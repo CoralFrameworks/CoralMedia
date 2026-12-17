@@ -391,19 +391,21 @@ bool FfmpegVideoEncoder::initEncoder() {
       return false;
     }
   } else {
-    if (codec_id == AV_CODEC_ID_PRORES) {
-      // The FFmpeg package carries both the legacy `prores` encoder and the full `prores_ks`
-      // (iCodec Pro) encoder. Prefer the latter so the output honors the ProRes profile from the
-      // export preset and accepts the 10-bit 4:2:2 input the encoder consumes.
-      codec = avcodec_find_encoder_by_name("prores_ks");
-      if (codec == nullptr) {
-        codec = avcodec_find_encoder(codec_id);
-      }
-    } else {
-      codec = avcodec_find_encoder(codec_id);
+    auto codecType = mediaFormat->getVideoCodecType();
+    if (codecType == VideoCodecType::kVideoCodecTypeInvalid) {
+      codecType = FfmpegUtils::convertToVideoCodecType(codec_id);
     }
+    // Resolve the software encoder by name. avcodec_find_encoder() returns the first registered
+    // encoder for the codec and may pick h264_nvenc/h264_vaapi, while the software path must pick
+    // the CPU encoder (libopenh264/libkvazaar, or prores_ks for ProRes).
+    mEncoderName = ffmpeg_detail::selectSoftwareEncoder(codecType);
+    if (mEncoderName.empty()) {
+      MINILOG_ERROR("Failed to find a software encoder for {}", avcodec_get_name(codec_id));
+      return false;
+    }
+    codec = avcodec_find_encoder_by_name(mEncoderName.c_str());
     if (codec == nullptr) {
-      MINILOG_ERROR("Failed to find encoder: {}", avcodec_get_name(codec_id));
+      MINILOG_ERROR("Failed to find encoder {}: {}", mEncoderName, avcodec_get_name(codec_id));
       return false;
     }
   }
@@ -426,6 +428,46 @@ bool FfmpegVideoEncoder::initEncoder() {
   pCodecContext->time_base = av_d2q(1.0 / frameRate, 120);
   pCodecContext->max_b_frames = 0;
   pCodecContext->err_recognition = AV_EF_IGNORE_ERR;
+  if (!mPreferHardware &&
+      (codec_id == AV_CODEC_ID_H264 || codec_id == AV_CODEC_ID_HEVC)) {
+    // OpenH264 and Kvazaar only emit their parameter sets as extradata when global headers are
+    // requested. The MP4/QuickTime sample description needs those headers out-of-band; in-band
+    // SPS/PPS alone gives an empty avcC/hvcC box.
+    pCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  }
+  // The exported bitrate is a property of the track format, not a decoder setting. Hardware
+  // encoders pick their own default (often a much higher one) when the context leaves it unset,
+  // which made the export presets and the multi-pass file-length targeting ineffective.
+  const int averageBitrate = mediaFormat->getAverageBitrate();
+  const int peakBitrate = mediaFormat->getPeakBitrate();
+  const int bitrate = averageBitrate > 0 ? averageBitrate
+    : (peakBitrate > 0 ? peakBitrate : mediaFormat->getBitrate());
+  if (bitrate > 0) {
+    pCodecContext->bit_rate = bitrate;
+    if (peakBitrate > 0) {
+      pCodecContext->rc_max_rate = peakBitrate;
+    }
+  }
+  if (!mPreferHardware && mEncoderName == "libopenh264" && bitrate > 0) {
+    // OpenH264 defaults to quality mode, which ignores the target bitrate and lets an export
+    // ignore its file-length limit. Use its bitrate controller and allow it to skip frames, as the
+    // hardware encoders do when the requested rate cannot be met.
+    av_opt_set(pCodecContext->priv_data, "rc_mode", "bitrate", 0);
+    av_opt_set_int(pCodecContext->priv_data, "allow_skip_frames", 1, 0);
+  }
+  if (!mPreferHardware && codec_id == AV_CODEC_ID_H264) {
+    // Keep the profile the export preset/source asked for where OpenH264 supports it; otherwise it
+    // falls back to Constrained Baseline even when the input format is High profile.
+    switch (mediaFormat->getProfile()) {
+      case AV_PROFILE_H264_HIGH:
+      case AV_PROFILE_H264_MAIN:
+      case AV_PROFILE_H264_CONSTRAINED_BASELINE:
+        pCodecContext->profile = mediaFormat->getProfile();
+        break;
+      default:
+        break;
+    }
+  }
 
   if (mPreferHardware) {
     const auto hasSuffix = [this](const char* suffix) {
@@ -514,6 +556,23 @@ bool FfmpegVideoEncoder::initEncoder() {
     pCodecContext.reset();
     cacheFrame->format = AV_PIX_FMT_NONE;
     return false;
+  }
+
+  if ((codec_id == AV_CODEC_ID_H264 || codec_id == AV_CODEC_ID_HEVC) &&
+      pCodecContext->extradata != nullptr && pCodecContext->extradata_size > 0) {
+    // The input format carries the source's parameter sets. The encoder may produce a different
+    // SPS/PPS (OpenH264 defaults to a different profile than the source), and the native muxer
+    // writes the sample entry from the format marker rather than the codec-config packet. Publish
+    // the encoder's parameter sets on the output format so the container describes the samples it
+    // actually contains.
+    mediaFormat->setCsdList({ std::vector<uint8_t>(pCodecContext->extradata,
+      pCodecContext->extradata + pCodecContext->extradata_size) });
+    if (pCodecContext->profile > 0) {
+      mediaFormat->setProfile(pCodecContext->profile);
+    }
+    if (pCodecContext->level > 0) {
+      mediaFormat->setLevel(pCodecContext->level);
+    }
   }
 
   return true;

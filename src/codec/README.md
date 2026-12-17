@@ -4,15 +4,25 @@ The cross platform media codec library of the Coral project. The library exposes
 independent interfaces of the media framework, and every platform provides its own implementation
 of them:
 
-| Interface | Android | Windows | macOS / iOS |
-| --- | --- | --- | --- |
-| `AVMediaExtractor` (demuxer) | `MediaExtractor` / `NativeExtractor` | `WmfMediaExtractor` | `DarwinMediaExtractor` (AVAssetReader) |
-| `AVMediaMuxer` (muxer) | `MediaMuxer` / `NativeMuxer` | `WmfMediaMuxer` | `DarwinMediaMuxer` (AVAssetWriter) |
-| `AudioDecoder` / `AudioEncoder` | `MediaCodecAudioDecoder` / `MediaCodecAudioEncoder` | `WmfAudioDecoder` / `WmfAudioEncoder` | `DarwinAudioDecoder` / `DarwinAudioEncoder` (AudioConverter) |
-| `VideoDecoder` / `VideoEncoder` | `MediaCodecVideoDecoder` / `MediaCodecVideoEncoder` | `D3D11VAVideoDecoder` (H.264) / `WmfVideoDecoder` fallback, `WmfVideoEncoder` | `DarwinVideoDecoder` / `DarwinVideoEncoder` (VideoToolbox) |
-| `MediaMetadataRetriever` | `ExtractorMetadataRetriever` (data source + extractor) | same | same |
-| `AudioFileReader` | `NdkAudioFileReader` | `WmfAudioFileReader` | `DarwinAudioFileReader` (ExtAudioFile) |
-| `AudioFileWriter` | `AudioMuxFileWriter` (muxer) | `WmfAudioFileWriter` (sink writer) | `DarwinAudioFileWriter` (ExtAudioFile) |
+| Interface | Android | Windows | macOS / iOS | Linux |
+| --- | --- | --- | --- | --- |
+| `AVMediaExtractor` (demuxer) | `MediaExtractor` / `NativeExtractor` | `WmfMediaExtractor` | `DarwinMediaExtractor` (AVAssetReader) | `FfmpegExtractor` |
+| `AVMediaMuxer` (muxer) | `MediaMuxer` / `NativeMuxer` | `WmfMediaMuxer` | `DarwinMediaMuxer` (AVAssetWriter) | `FfmpegMuxer` |
+| `AudioDecoder` / `AudioEncoder` | `MediaCodecAudioDecoder` / `MediaCodecAudioEncoder` | `WmfAudioDecoder` / `WmfAudioEncoder` | `DarwinAudioDecoder` / `DarwinAudioEncoder` (AudioConverter) | `FfmpegAudioDecoder` / `FfmpegAudioEncoder` |
+| `VideoDecoder` / `VideoEncoder` | `MediaCodecVideoDecoder` / `MediaCodecVideoEncoder` | `D3D11VAVideoDecoder` (H.264) / `WmfVideoDecoder` fallback, `WmfVideoEncoder` | `DarwinVideoDecoder` / `DarwinVideoEncoder` (VideoToolbox) | `FfmpegVideoDecoder` / `FfmpegVideoEncoder` (VAAPI/QSV/NVENC hardware, OpenH264/Kvazaar software) |
+| `MediaMetadataRetriever` | `ExtractorMetadataRetriever` (data source + extractor) | same | same | same |
+| `AudioFileReader` | `NdkAudioFileReader` | `WmfAudioFileReader` | `DarwinAudioFileReader` (ExtAudioFile) | `FfmpegAudioFileReader` |
+| `AudioFileWriter` | `AudioMuxFileWriter` (muxer) | `WmfAudioFileWriter` (sink writer) | `DarwinAudioFileWriter` (ExtAudioFile) | `AudioMuxFileWriter` |
+
+On Linux the platform implementation is the FFmpeg-backed `ffcodec` module: `src/codec/linux`
+adapts the built-in factory contract to the FFmpeg factories, because Linux has no operating-system
+codec API comparable to Media Foundation or VideoToolbox. `libavcodec`/`libavformat` provide the
+codecs, the containers and the audio file reader, and the VAAPI/QSV/NVENC wrappers the hardware
+video paths. The Linux layer covers the audio/video codec factories, the extractor (including the
+reader-input extractor) and the muxer, and the shared audio file reader/writer path; the checked-in
+Linux FFmpeg package also carries the ProRes encoder and the OpenH264/Kvazaar software H.264/HEVC
+encoders. A build configured with `CORAL_SUPPORTS_FFMPEG=OFF` has no platform codec backend on
+Linux.
 
 ## The metadata retriever
 
