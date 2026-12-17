@@ -21,6 +21,7 @@
 
 #include <minilog/log.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -97,6 +98,7 @@ public:
     secondary_->flush();
     history_.clear();
     outputs_ = 0;
+    hasQueuedSinceFlush_ = false;
   }
 
   void release() override {
@@ -109,6 +111,15 @@ public:
   }
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) override {
+    // Count the time since the first sample queued after a flush as well as the sample count. The
+    // renderer fills the whole input pool in a few milliseconds, before a hardware decoder can
+    // return its first frame (a 4K HDR VideoToolbox session takes longer than that), so a sample
+    // count alone made a healthy platform decoder look stalled immediately after a seek and
+    // switched to FFmpeg for no reason.
+    if (!hasQueuedSinceFlush_) {
+      firstQueuedAt_ = std::chrono::steady_clock::now();
+      hasQueuedSinceFlush_ = true;
+    }
     if (active_ == primary_.get() && !switched_ && outputs_ == 0 && inputBuffer != nullptr &&
         !inputBuffer->flagsOnly() && inputBuffer->size() > 0 && inputBuffer->array() != nullptr) {
       FallbackHistoryEntry entry;
@@ -143,10 +154,13 @@ public:
     // leave the picture black. Switch as soon as the decoder reports the error.
     const bool primaryFailed =
       active_ == primary_.get() && !switched_ && primary_->hasDecodeError();
+    const bool waitedForOutput = hasQueuedSinceFlush_ &&
+      std::chrono::steady_clock::now() - firstQueuedAt_ >= std::chrono::milliseconds(1000);
     if (primaryFailed) {
       MINILOG_INFO("video decoder factory: the primary decoder reported an error, switching to the software decoder");
     }
-    if (active_ == primary_.get() && !switched_ && (primaryFailed || (outputs_ == 0 && queued_ >= 16))) {
+    if (active_ == primary_.get() && !switched_ &&
+        (primaryFailed || (outputs_ == 0 && queued_ >= 16 && waitedForOutput))) {
       switchToSecondary();
       output = active_->dequeueOutputBuffer();
       if (output != nullptr) {
@@ -238,6 +252,8 @@ private:
   int64_t queued_ = 0;
   int64_t outputs_ = 0;
   bool switched_ = false;
+  bool hasQueuedSinceFlush_ = false;
+  std::chrono::steady_clock::time_point firstQueuedAt_{};
 };
 
 } // namespace anonymous
