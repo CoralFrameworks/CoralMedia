@@ -64,14 +64,15 @@ bool isFourByteLengthPrefixed(const uint8_t* data, const size_t size) {
 }
 
 /** The attributes which make a pixel buffer the compressor reads without a conversion. */
-CFMutableDictionaryRef createPixelBufferAttributes() {
+CFMutableDictionaryRef createPixelBufferAttributes(const bool alpha) {
   auto attributes = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
     &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
   if (attributes == nullptr) {
     return nullptr;
   }
 
-  const auto pixelFormat = static_cast<int32_t>(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+  const auto pixelFormat = static_cast<int32_t>(
+    alpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
   auto formatNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pixelFormat);
   if (formatNumber != nullptr) {
     CFDictionarySetValue(attributes, kCVPixelBufferPixelFormatTypeKey, formatNumber);
@@ -273,13 +274,20 @@ bool DarwinVideoEncoder::configure(const std::shared_ptr<MediaFormat>& format,
   }
   mBitRate = bitRate;
   mOutputColorInfo = format->getColorInfo();
+  mAlpha = format->hasAlphaChannel();
+  if (mAlpha && mCodecType != VideoCodecType::kVideoCodecTypeHevc) {
+    MINILOG_ERROR("failed to configure the video encoder: alpha requires HEVC");
+    return false;
+  }
 
   if (!createSession()) {
     release();
     return false;
   }
 
-  mInputBuffer = std::make_shared<NV12PixelBuffer>(mWidth, mHeight);
+  mInputBuffer = mAlpha ? std::make_shared<BgraPixelBuffer>(mWidth, mHeight)
+                        : std::shared_ptr<AVPixelBuffer>(std::make_shared<NV12PixelBuffer>(
+                            mWidth, mHeight));
   mPacketBuffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeVideo);
 
   const auto mimeType = darwin::mimeTypeOfVideoCodec(mCodecType);
@@ -295,6 +303,7 @@ bool DarwinVideoEncoder::configure(const std::shared_ptr<MediaFormat>& format,
   mOutputFormat->setFrameRate(mFrameRate);
   mOutputFormat->setAverageBitrate(mBitRate);
   mOutputFormat->setColorInfo(mOutputColorInfo);
+  mOutputFormat->setHasAlphaChannel(mAlpha);
   MINILOG_DEBUG("video encoder output format: {}", mOutputFormat->toString());
 
   mInputDequeued = false;
@@ -337,6 +346,12 @@ bool DarwinVideoEncoder::createSession() {
     mKeyFrameInterval, "MaxKeyFrameInterval");
   setSessionFloatProperty(mSession, kVTCompressionPropertyKey_ExpectedFrameRate,
     static_cast<float>(mFrameRate), "ExpectedFrameRate");
+  if (mAlpha) {
+    setSessionProperty(mSession, kVTCompressionPropertyKey_PreserveAlphaChannel,
+      kCFBooleanTrue, "PreserveAlphaChannel");
+    setSessionFloatProperty(mSession, kVTCompressionPropertyKey_TargetQualityForAlpha, 0.8f,
+      "TargetQualityForAlpha");
+  }
 
   const auto prepareStatus = VTCompressionSessionPrepareToEncodeFrames(mSession);
   if (prepareStatus != noErr) {
@@ -479,7 +494,8 @@ void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBu
 
 CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
   const std::shared_ptr<HardwarePixelBuffer>& hardware) {
-  if (hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kNv12) {
+  if ((!mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kNv12) ||
+      (mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kRgba)) {
     MINILOG_ERROR("the video encoder takes nv12 textures, the frame holds the texture format {}",
       static_cast<int>(hardware->getTextureFormat()));
     return nullptr;
@@ -498,8 +514,10 @@ CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
     return nullptr;
   }
   const auto pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer);
-  if (pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
-      pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+  if ((!mAlpha && pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+       pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
+      (mAlpha && pixelFormat != kCVPixelFormatType_32BGRA &&
+       pixelFormat != kCVPixelFormatType_32RGBA)) {
     // The texture is reported as NV12; a pixel buffer of another format would be encoded as if it
     // were, which the compressor accepts and turns into a broken picture.
     MINILOG_ERROR("the video encoder takes bi-planar 4:2:0 frames, the frame holds the pixel format {}",
@@ -513,14 +531,15 @@ CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
 }
 
 CVPixelBufferRef DarwinVideoEncoder::createPixelBuffer() const {
-  const auto attributes = createPixelBufferAttributes();
+  const auto attributes = createPixelBufferAttributes(mAlpha);
   if (attributes == nullptr) {
     MINILOG_ERROR("the attributes of the encoder pixel buffer could not be created");
     return nullptr;
   }
   CVPixelBufferRef pixelBuffer = nullptr;
   const auto status = CVPixelBufferCreate(kCFAllocatorDefault, mWidth, mHeight,
-    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &pixelBuffer);
+    mAlpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    attributes, &pixelBuffer);
   CFRelease(attributes);
   if (status != kCVReturnSuccess || pixelBuffer == nullptr) {
     MINILOG_ERROR("failed to allocate a {}x{} nv12 pixel buffer: {}", mWidth, mHeight,
@@ -552,6 +571,42 @@ CVPixelBufferRef DarwinVideoEncoder::copyFrameToPixelBuffer(
 
 bool DarwinVideoEncoder::copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& frame,
   CVPixelBufferRef destination) {
+  if (mAlpha) {
+    auto* pixels = static_cast<uint8_t*>(CVPixelBufferGetBaseAddress(destination));
+    const auto stride = CVPixelBufferGetBytesPerRow(destination);
+    const size_t rowBytes = static_cast<size_t>(mWidth) * 4;
+    if (pixels == nullptr || stride < rowBytes) {
+      return false;
+    }
+    if (const auto bgra = frame->asBgraPixelBuffer(); bgra != nullptr &&
+        bgra->width() == mWidth && bgra->height() == mHeight) {
+      for (int row = 0; row < mHeight; ++row) {
+        std::memcpy(pixels + static_cast<ptrdiff_t>(row) * stride,
+          bgra->data() + static_cast<ptrdiff_t>(row) * mWidth * 4, rowBytes);
+      }
+      return true;
+    }
+    if (frame->getFormat() == PixelFormat::kFormatRGBA) {
+      const auto rgba = std::dynamic_pointer_cast<RgbaPixelBuffer>(frame);
+      if (rgba == nullptr || rgba->width() != mWidth || rgba->height() != mHeight) {
+        return false;
+      }
+      for (int row = 0; row < mHeight; ++row) {
+        const auto* source = rgba->data() + static_cast<ptrdiff_t>(row) * mWidth * 4;
+        auto* target = pixels + static_cast<ptrdiff_t>(row) * stride;
+        for (int column = 0; column < mWidth; ++column) {
+          target[column * 4] = source[column * 4 + 2];
+          target[column * 4 + 1] = source[column * 4 + 1];
+          target[column * 4 + 2] = source[column * 4];
+          target[column * 4 + 3] = source[column * 4 + 3];
+        }
+      }
+      return true;
+    }
+    MINILOG_ERROR("an HEVC alpha encoder takes BGRA or RGBA frames, the frame is {}",
+      static_cast<int>(frame->getFormat()));
+    return false;
+  }
   auto* luma = static_cast<uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(destination, 0));
   auto* chroma = static_cast<uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(destination, 1));
   const auto lumaStride = CVPixelBufferGetBytesPerRowOfPlane(destination, 0);

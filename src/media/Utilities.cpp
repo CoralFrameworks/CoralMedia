@@ -257,6 +257,14 @@ AudioFormatType MediaUtils::getDefaultAudioFormatType(const MediaFileType& fileT
       codecType = AudioFormatType::kAudioFormatTypeLinearPCM;
       break;
     }
+    case MediaFileType::kMediaFileTypeAiff: {
+      codecType = AudioFormatType::kAudioFormatTypeLinearPCM;
+      break;
+    }
+    case MediaFileType::kMediaFileTypeCaf: {
+      codecType = AudioFormatType::kAudioFormatTypeLinearPCM;
+      break;
+    }
     case MediaFileType::kMediaFileTypeWebM: {
       codecType = AudioFormatType::kAudioFormatTypeOpus;
       break;
@@ -312,6 +320,8 @@ VideoCodecType MediaUtils::getDefaultVideoCodecType(const MediaFileType fileType
     case MediaFileType::kMediaFileTypeFlac:
     case MediaFileType::kMediaFileTypeOpus:
     case MediaFileType::kMediaFileTypeWav:
+    case MediaFileType::kMediaFileTypeAiff:
+    case MediaFileType::kMediaFileTypeCaf:
     default: {
       break;
     }
@@ -326,6 +336,8 @@ const std::vector<MediaFileType>& MediaUtils::audioAvailableFileTypes() {
     MediaFileType::kMediaFileTypeFlac,
     MediaFileType::kMediaFileTypeOpus,
     MediaFileType::kMediaFileTypeWav
+    , MediaFileType::kMediaFileTypeAiff
+    , MediaFileType::kMediaFileTypeCaf
     , MediaFileType::kMediaFileType3Gpp
   };
   return sAudioFileTypes;

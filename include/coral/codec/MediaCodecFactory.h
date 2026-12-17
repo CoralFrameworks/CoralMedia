@@ -78,6 +78,17 @@ public:
   virtual bool isSupportedCodec(VideoCodecType formatType, bool decoder) = 0;
 
   /**
+   * Whether an encoder for @p formatType can preserve an alpha channel.
+   *
+   * The platform video encoders that cannot carry alpha return false, so an export can reject an
+   * HEVC-with-alpha preset before it opens an output file.
+   */
+  virtual bool supportsAlphaEncoding(VideoCodecType formatType) {
+    static_cast<void>(formatType);
+    return false;
+  }
+
+  /**
    * Creates a new VideoDecoder.
    *
    * @param secure True when the decoder must consume a platform CryptoConfig. A factory that has no

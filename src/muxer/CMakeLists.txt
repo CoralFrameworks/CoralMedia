@@ -17,6 +17,8 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/MuxerAdapter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/MuxerFactory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/WavMuxer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/AiffMuxer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/CafMuxer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mp4/FragmentedMp4Muxer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mp4/Mp4Boxes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mp4/Mp4Metadata.cpp

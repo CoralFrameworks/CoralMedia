@@ -76,6 +76,10 @@ enum class MediaFileType : int32_t {
   kMediaFileTypeM4V = 10,
   //!< A type constant for a 3GPP media file (.3gp)
   kMediaFileType3Gpp = 11,
+  //!< A type constant for an AIFF audio file (.aif/.aiff)
+  kMediaFileTypeAiff = 12,
+  //!< A type constant for a Core Audio Format file (.caf)
+  kMediaFileTypeCaf = 13,
 };
 
 enum class MediaCharacteristic : int8_t {
@@ -465,6 +469,12 @@ public:
   /** File type for the SubStation Alpha and Advanced SubStation Alpha formats. */
   static constexpr int SSA = 23;
 
+  /** File type for the AIFF audio format. */
+  static constexpr int AIFF = 24;
+
+  /** File type for the Core Audio Format. */
+  static constexpr int CAF = 25;
+
 private:
   static constexpr auto HEADER_CONTENT_TYPE = "Content-Type";
 
@@ -497,6 +507,9 @@ private:
   static constexpr auto EXTENSION_PREFIX_TS = ".ts";
   static constexpr auto EXTENSION_WAV = ".wav";
   static constexpr auto EXTENSION_WAVE = ".wave";
+  static constexpr auto EXTENSION_AIF = ".aif";
+  static constexpr auto EXTENSION_AIFF = ".aiff";
+  static constexpr auto EXTENSION_CAF = ".caf";
   static constexpr auto EXTENSION_VTT = ".vtt";
   static constexpr auto EXTENSION_WEBVTT = ".webvtt";
   static constexpr auto EXTENSION_JPG = ".jpg";
@@ -585,6 +598,8 @@ public:
   static constexpr auto AUDIO_MSGSM = "audio/gsm";
   static constexpr auto AUDIO_OGG = "audio/ogg";
   static constexpr auto AUDIO_WAV = "audio/wav";
+  static constexpr auto AUDIO_AIFF = "audio/aiff";
+  static constexpr auto AUDIO_CAF = "audio/x-caf";
   static constexpr auto AUDIO_MIDI = "audio/midi";
   static constexpr auto AUDIO_IAMF = "audio/iamf";
   static constexpr auto AUDIO_UNKNOWN = "audio/x-unknown";

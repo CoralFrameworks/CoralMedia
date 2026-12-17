@@ -38,6 +38,8 @@ enum class Container : uint8_t {
   kOgg = 3,
   kWav = 4,
   kAdts = 5,
+  kAiff = 6,
+  kCaf = 7,
 };
 
 enum class Status : uint8_t {

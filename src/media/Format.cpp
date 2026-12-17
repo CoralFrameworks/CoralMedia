@@ -138,6 +138,7 @@ std::shared_ptr<MediaFormat> MediaFormat::buildUpon() const {
   format->mFragments = mFragments;
   format->mTotalSampleDataLength = mTotalSampleDataLength;
   format->mHasProtectedContent = mHasProtectedContent;
+  format->mHasAlphaChannel = mHasAlphaChannel;
   format->mFrameCount = mFrameCount;
   format->mLanguage = mLanguage;
   format->mSelectionFlags = mSelectionFlags;

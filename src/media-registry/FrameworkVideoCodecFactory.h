@@ -33,6 +33,8 @@ public:
 
   bool isSupportedCodec(VideoCodecType codecType, bool decoder) override;
 
+  bool supportsAlphaEncoding(VideoCodecType formatType) override;
+
   std::unique_ptr<VideoDecoder>
   createVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer,
       bool secure) override;

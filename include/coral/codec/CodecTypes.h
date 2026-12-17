@@ -58,6 +58,10 @@ enum class MuxerFormat : int8_t {
   kMuxerFormatWav = 8,
   //!< QuickTime movie media file format
   kMuxerFormatQuickTime = 9,
+  //!< AIFF audio media file format
+  kMuxerFormatAiff = 10,
+  //!< Core Audio Format
+  kMuxerFormatCaf = 11,
 };
 
 

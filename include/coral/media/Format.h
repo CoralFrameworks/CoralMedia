@@ -200,6 +200,11 @@ public:
 
   void setHasProtectedContent(const bool value) { mHasProtectedContent = value; }
 
+  /** Whether the track carries a per-pixel alpha channel (HEVC with alpha). */
+  [[nodiscard]] bool hasAlphaChannel() const { return mHasAlphaChannel; }
+
+  void setHasAlphaChannel(const bool hasAlpha) { mHasAlphaChannel = hasAlpha; }
+
   [[nodiscard]] int getTrackId() const { return mTrackId; }
 
   void setTrackId(const int trackId) { mTrackId = trackId; }
@@ -553,6 +558,9 @@ private:
 
   /** Whether the samples of the track are protected content. */
   bool mHasProtectedContent = false;
+
+  /** Whether a video track carries an alpha channel. */
+  bool mHasAlphaChannel = false;
 
   /**
    * The frame count

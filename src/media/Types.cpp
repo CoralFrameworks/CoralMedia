@@ -165,6 +165,11 @@ int FileTypes::inferFileTypeFromUrl(const std::string& url) {
   } else if (endsWith(filename, EXTENSION_WAV) ||
              endsWith(filename, EXTENSION_WAVE)) {
     return WAV;
+  } else if (endsWith(filename, EXTENSION_AIF) ||
+             endsWith(filename, EXTENSION_AIFF)) {
+    return AIFF;
+  } else if (endsWith(filename, EXTENSION_CAF)) {
+    return CAF;
   } else if (endsWith(filename, EXTENSION_VTT) ||
              endsWith(filename, EXTENSION_WEBVTT)) {
     return WEBVTT;

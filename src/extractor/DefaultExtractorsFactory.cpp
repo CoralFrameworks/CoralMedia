@@ -21,6 +21,8 @@
 #include <coral/extractor/audio/FlacExtractor.h>
 #include <coral/extractor/audio/Mp3Extractor.h>
 #include <coral/extractor/audio/WavExtractor.h>
+#include <coral/extractor/audio/AiffExtractor.h>
+#include <coral/extractor/audio/CafExtractor.h>
 #include <coral/extractor/container/AviExtractor.h>
 #include <coral/extractor/container/FlvExtractor.h>
 #include <coral/extractor/container/MatroskaExtractor.h>
@@ -80,6 +82,14 @@ std::unique_ptr<AVExtractor> createAdts() {
 
 std::unique_ptr<AVExtractor> createWav() {
   return std::make_unique<AVWavExtractor>();
+}
+
+std::unique_ptr<AVExtractor> createAiff() {
+  return std::make_unique<AVAiffExtractor>();
+}
+
+std::unique_ptr<AVExtractor> createCaf() {
+  return std::make_unique<AVCafExtractor>();
 }
 
 std::unique_ptr<AVExtractor> createFlac() {
@@ -156,6 +166,12 @@ ExtractorCreator creatorForFileType(const int fileType) {
     }
     case FileTypes::WAV: {
       return &createWav;
+    }
+    case FileTypes::AIFF: {
+      return &createAiff;
+    }
+    case FileTypes::CAF: {
+      return &createCaf;
     }
     case FileTypes::FLAC: {
       return &createFlac;
@@ -236,6 +252,8 @@ std::vector<std::unique_ptr<AVExtractor>> AVDefaultExtractorsFactory::createExtr
     &createMp3,
     &createAdts,
     &createWav,
+    &createAiff,
+    &createCaf,
     &createFlac,
     // A standalone subtitle document is recognized by its text header, so it is tried last: it can
     // only win when no container recognized the input at all.

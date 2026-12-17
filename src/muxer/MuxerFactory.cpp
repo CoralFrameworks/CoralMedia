@@ -18,6 +18,8 @@
 
 #include "AacMuxer.h"
 #include "WavMuxer.h"
+#include "AiffMuxer.h"
+#include "CafMuxer.h"
 #include "mp4/FragmentedMp4Muxer.h"
 #include "mp4/Mp4Muxer.h"
 #include "ogg/OggMuxer.h"
@@ -32,7 +34,8 @@ public:
   [[nodiscard]] bool supports(const Container container) const noexcept override {
     return container == Container::kMp4 || container == Container::kFragmentedMp4 ||
            container == Container::kWav || container == Container::kAdts ||
-           container == Container::kWebM || container == Container::kOgg;
+           container == Container::kWebM || container == Container::kOgg ||
+           container == Container::kAiff || container == Container::kCaf;
   }
 
   std::unique_ptr<Muxer> create(const std::string& url, const Container container,
@@ -49,6 +52,10 @@ public:
         return mp4::FragmentedMp4Muxer::create(url, options, error);
       case Container::kWav:
         return WavMuxer::create(url, options, error);
+      case Container::kAiff:
+        return AiffMuxer::create(url, options, error);
+      case Container::kCaf:
+        return CafMuxer::create(url, options, error);
       case Container::kAdts:
         return AacMuxer::create(url, options, error);
       case Container::kWebM:

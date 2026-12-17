@@ -24,6 +24,8 @@ set(PUBLIC_HDRS
     ${PUBLIC_HDR_DIR}/coral/extractor/audio/Mp3Extractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/audio/MpegAudio.h
     ${PUBLIC_HDR_DIR}/coral/extractor/audio/WavExtractor.h
+    ${PUBLIC_HDR_DIR}/coral/extractor/audio/AiffExtractor.h
+    ${PUBLIC_HDR_DIR}/coral/extractor/audio/CafExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/AviExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/FlvExtractor.h
     ${PUBLIC_HDR_DIR}/coral/extractor/container/MatroskaExtractor.h
@@ -74,6 +76,8 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/audio/Mp3Extractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/audio/MpegAudio.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/audio/WavExtractor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/audio/AiffExtractor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/audio/CafExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/AviExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/FlvExtractor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/container/MatroskaExtractor.cpp

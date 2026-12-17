@@ -59,6 +59,8 @@ class VideoCodecFactoryImpl final : public VideoCodecFactory {
 public:
   bool isSupportedCodec(VideoCodecType codecType, bool decoder) override;
 
+  bool supportsAlphaEncoding(VideoCodecType formatType) override;
+
   std::unique_ptr<VideoDecoder>
   createVideoDecoder(VideoCodecType codecType, CodecManufacturer manufacturer,
       bool secure) override;
@@ -122,6 +124,17 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
   }
 
   return false;
+}
+
+bool VideoCodecFactoryImpl::supportsAlphaEncoding(const VideoCodecType codecType) {
+#if defined(__APPLE__)
+  // VideoToolbox can encode the alpha channel of HEVC frames on Apple platforms.
+  return codecType == VideoCodecType::kVideoCodecTypeHevc &&
+         darwin::isVideoEncoderSupported(codecType);
+#else
+  static_cast<void>(codecType);
+  return false;
+#endif
 }
 
 std::unique_ptr<VideoDecoder>

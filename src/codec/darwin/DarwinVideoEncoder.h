@@ -157,6 +157,7 @@ private:
   static constexpr int DEFAULT_FRAME_RATE = 30;
 
   VideoCodecType mCodecType;
+  bool mAlpha = false;
 
   bool mConfigured = false;
   bool mInputDequeued = false;

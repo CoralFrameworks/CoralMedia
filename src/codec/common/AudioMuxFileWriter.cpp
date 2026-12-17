@@ -242,6 +242,12 @@ MuxerFormat AudioMuxFileWriter::convertToMuxerFormat(const MediaFileType& fileTy
     case MediaFileType::kMediaFileTypeWav: {
       return MuxerFormat::kMuxerFormatWav;
     }
+    case MediaFileType::kMediaFileTypeAiff: {
+      return MuxerFormat::kMuxerFormatAiff;
+    }
+    case MediaFileType::kMediaFileTypeCaf: {
+      return MuxerFormat::kMuxerFormatCaf;
+    }
     default: {
       return MuxerFormat::kMuxerFormatInvalid;
     }

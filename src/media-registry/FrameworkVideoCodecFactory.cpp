@@ -270,6 +270,12 @@ bool FrameworkVideoCodecFactory::isSupportedCodec(VideoCodecType codecType, bool
   return false;
 }
 
+bool FrameworkVideoCodecFactory::supportsAlphaEncoding(const VideoCodecType codecType) {
+  return (builtinFactory && builtinFactory->supportsAlphaEncoding(codecType)) ||
+         (platformFactory && platformFactory->supportsAlphaEncoding(codecType)) ||
+         (softwareFactory && softwareFactory->supportsAlphaEncoding(codecType));
+}
+
 std::unique_ptr<VideoDecoder>
 FrameworkVideoCodecFactory::createVideoDecoder(const VideoCodecType codecType,
   const CodecManufacturer manufacturer, const bool secure) {

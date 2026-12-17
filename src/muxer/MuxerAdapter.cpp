@@ -42,6 +42,12 @@ bool containerForFormat(const MuxerFormat format, Container* container) {
     case MuxerFormat::kMuxerFormatWav:
       *container = Container::kWav;
       return true;
+    case MuxerFormat::kMuxerFormatAiff:
+      *container = Container::kAiff;
+      return true;
+    case MuxerFormat::kMuxerFormatCaf:
+      *container = Container::kCaf;
+      return true;
     default:
       return false;
   }
