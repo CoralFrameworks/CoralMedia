@@ -18,6 +18,9 @@ set(PUBLIC_HDRS
     ${PUBLIC_HDR_DIR}/coral/datasource/DataSource.h
     ${PUBLIC_HDR_DIR}/coral/datasource/DarwinDataSource.h
     ${PUBLIC_HDR_DIR}/coral/datasource/HttpDataSource.h
+    ${PUBLIC_HDR_DIR}/coral/datasource/MediaResourceCache.h
+    ${PUBLIC_HDR_DIR}/coral/datasource/MediaResourceDownloader.h
+    ${PUBLIC_HDR_DIR}/coral/datasource/CachedResourceDataSource.h
 )
 
 set(PRIVATE_HDRS
@@ -27,6 +30,9 @@ set(PRIVATE_HDRS
 set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/DataSource.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/HttpDataSourceBase.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/MediaResourceCache.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/MediaResourceDownloader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/CachedResourceDataSource.cpp
 )
 
 # ==================================================================================================
