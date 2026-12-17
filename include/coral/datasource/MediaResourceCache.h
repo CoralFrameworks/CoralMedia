@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +30,12 @@ public:
   bool store(const std::string& key, const std::vector<uint8_t>& data);
   bool store(const std::string& key, const uint8_t* data, size_t size);
   bool remove(const std::string& key);
+  /** Total bytes of cache files currently stored under the directory. */
+  [[nodiscard]] size_t getTotalSizeBytes() const;
+  /** Removes cache files older than the maximum age; returns the removed count. */
+  size_t removeOlderThan(std::chrono::seconds maxAge);
+  /** Removes every cache file owned by this cache; returns the removed count. */
+  size_t clear();
   [[nodiscard]] const std::string& directory() const;
 
 private:
