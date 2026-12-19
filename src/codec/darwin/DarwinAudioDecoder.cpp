@@ -516,18 +516,13 @@ std::shared_ptr<AVSampleBuffer> DarwinAudioDecoder::decodeQueuedPackets() {
         byteCount = capacityBytes;
       }
 
-      // The running time is what keeps the frames of one converter batch continuous, but the
-      // packet timestamps are authoritative when they are ahead of it: a composition segment can
-      // present the same frames over a longer target range (a scaled segment), and the packet
-      // times then advance faster than the frames this decoder produces. Taking the later value
-      // keeps normal decoding continuous and makes the scaled segment land where the composition
-      // presents it.
-      auto outputTimeUs = firstTimeUs;
-      if (mNextOutputTimeUs != Definitions::kTimeUnset) {
-        outputTimeUs = firstTimeUs == Definitions::kTimeUnset
-                         ? mNextOutputTimeUs
-                         : std::max(mNextOutputTimeUs, firstTimeUs);
-      }
+      // The packet timestamps are authoritative: a composition segment can present the same
+      // frames over a different target range (a scaled segment). For a slower segment the packet
+      // times advance faster than the frames, and for a faster segment they advance slower; using
+      // the running time on the latter would make the frames cover the unscaled range.
+      auto outputTimeUs = firstTimeUs != Definitions::kTimeUnset
+                            ? firstTimeUs
+                            : mNextOutputTimeUs;
       return createOutputBuffer(outputTimeUs, static_cast<UInt32>(outputFrames), byteCount);
     }
 
