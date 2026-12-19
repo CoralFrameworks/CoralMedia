@@ -530,7 +530,8 @@ CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
                       pixelFormat == kCVPixelFormatType_32RGBA;
   const bool biPlanar420 = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
                            pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-  if ((!mAlpha && !biPlanar420 && !packed) || (mAlpha && !packed)) {
+  const bool rgba16 = pixelFormat == kCVPixelFormatType_64RGBAHalf;
+  if ((!mAlpha && !biPlanar420 && !packed && !rgba16) || (mAlpha && !packed)) {
     // The texture is reported as NV12; a pixel buffer of another format would be encoded as if it
     // were, which the compressor accepts and turns into a broken picture.
     MINILOG_ERROR("the video encoder takes bi-planar 4:2:0 frames, the frame holds the pixel format {}",
