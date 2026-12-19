@@ -443,9 +443,11 @@ void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBu
   }
 
   CVPixelBufferRef pixelBuffer = nullptr;
+  bool hardwareInput = false;
   if (const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(inputBuffer);
       hardware != nullptr) {
     // Zero-copy: the frame is the pixel buffer the producer wrote, which the session reads in place.
+    hardwareInput = true;
     pixelBuffer = retainHardwareFrame(hardware);
   } else {
     if (inputBuffer->width() != mWidth || inputBuffer->height() != mHeight) {
@@ -488,15 +490,25 @@ void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBu
   if ((infoFlags & kVTEncodeInfo_FrameDropped) != 0) {
     MINILOG_WARN("the video encoder dropped a frame");
   }
+  if (hardwareInput) {
+    // The caller rendered into a reusable IOSurface. Do not let it overwrite that surface while
+    // VideoToolbox still has the frame in flight; complete this submission before the queue
+    // callback lets the exporter render the next one.
+    waitForPendingFrames();
+  }
   // The session retained the pixel buffer as long as it encodes it.
   CVPixelBufferRelease(pixelBuffer);
 }
 
 CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
   const std::shared_ptr<HardwarePixelBuffer>& hardware) {
-  if ((!mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kNv12) ||
+  // Normally the decoder's hardware frames are NV12. The EffectEngine's Apple IOSurface encoder
+  // path is BGRA, which VideoToolbox accepts for the 8-bit encoders too. Alpha HEVC uses kRgba
+  // as before.
+  if ((!mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kNv12 &&
+       hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kRgba) ||
       (mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kRgba)) {
-    MINILOG_ERROR("the video encoder takes nv12 textures, the frame holds the texture format {}",
+    MINILOG_ERROR("the video encoder cannot consume texture format {}",
       static_cast<int>(hardware->getTextureFormat()));
     return nullptr;
   }
@@ -514,10 +526,11 @@ CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
     return nullptr;
   }
   const auto pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer);
-  if ((!mAlpha && pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
-       pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
-      (mAlpha && pixelFormat != kCVPixelFormatType_32BGRA &&
-       pixelFormat != kCVPixelFormatType_32RGBA)) {
+  const bool packed = pixelFormat == kCVPixelFormatType_32BGRA ||
+                      pixelFormat == kCVPixelFormatType_32RGBA;
+  const bool biPlanar420 = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                           pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+  if ((!mAlpha && !biPlanar420 && !packed) || (mAlpha && !packed)) {
     // The texture is reported as NV12; a pixel buffer of another format would be encoded as if it
     // were, which the compressor accepts and turns into a broken picture.
     MINILOG_ERROR("the video encoder takes bi-planar 4:2:0 frames, the frame holds the pixel format {}",
