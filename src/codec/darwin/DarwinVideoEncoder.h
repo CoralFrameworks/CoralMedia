@@ -126,10 +126,10 @@ private:
    */
   CVPixelBufferRef retainHardwareFrame(const std::shared_ptr<HardwarePixelBuffer>& hardware);
 
-  /** Allocates an NV12 pixel buffer of the configured size, which the session accepts. */
+  /** Allocates an NV12, P010 or BGRA pixel buffer of the configured size. */
   CVPixelBufferRef createPixelBuffer() const;
 
-  /** Copies an NV12 or I420 frame into a pixel buffer; null when the frame is neither. */
+  /** Copies an NV12, I420 or P010 frame into a pixel buffer; null when the frame is none of them. */
   CVPixelBufferRef copyFrameToPixelBuffer(const std::shared_ptr<AVPixelBuffer>& frame);
 
   bool copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& frame, CVPixelBufferRef destination);
@@ -138,6 +138,9 @@ private:
     uint8_t* chroma, size_t chromaStride) const;
 
   bool copyI420Planes(const I420PixelBuffer& source, uint8_t* luma, size_t lumaStride,
+    uint8_t* chroma, size_t chromaStride) const;
+
+  bool copyP010Planes(const P010PixelBuffer& source, uint8_t* luma, size_t lumaStride,
     uint8_t* chroma, size_t chromaStride) const;
 
   /** Pops the oldest encoded packet into the reusable packet buffer, or returns null. */

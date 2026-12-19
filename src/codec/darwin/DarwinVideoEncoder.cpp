@@ -64,7 +64,7 @@ bool isFourByteLengthPrefixed(const uint8_t* data, const size_t size) {
 }
 
 /** The attributes which make a pixel buffer the compressor reads without a conversion. */
-CFMutableDictionaryRef createPixelBufferAttributes(const bool alpha) {
+CFMutableDictionaryRef createPixelBufferAttributes(const bool alpha, const bool p010) {
   auto attributes = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
     &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
   if (attributes == nullptr) {
@@ -72,7 +72,9 @@ CFMutableDictionaryRef createPixelBufferAttributes(const bool alpha) {
   }
 
   const auto pixelFormat = static_cast<int32_t>(
-    alpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+    alpha ? kCVPixelFormatType_32BGRA
+          : p010 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                 : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
   auto formatNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pixelFormat);
   if (formatNumber != nullptr) {
     CFDictionarySetValue(attributes, kCVPixelBufferPixelFormatTypeKey, formatNumber);
@@ -285,9 +287,13 @@ bool DarwinVideoEncoder::configure(const std::shared_ptr<MediaFormat>& format,
     return false;
   }
 
-  mInputBuffer = mAlpha ? std::make_shared<BgraPixelBuffer>(mWidth, mHeight)
-                        : std::shared_ptr<AVPixelBuffer>(std::make_shared<NV12PixelBuffer>(
-                            mWidth, mHeight));
+  if (mAlpha) {
+    mInputBuffer = std::make_shared<BgraPixelBuffer>(mWidth, mHeight);
+  } else if (format->getPixelFormat() == PixelFormat::kFormatP010) {
+    mInputBuffer = std::make_shared<P010PixelBuffer>(mWidth, mHeight);
+  } else {
+    mInputBuffer = std::make_shared<NV12PixelBuffer>(mWidth, mHeight);
+  }
   mPacketBuffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeVideo);
 
   const auto mimeType = darwin::mimeTypeOfVideoCodec(mCodecType);
@@ -545,18 +551,23 @@ CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
 }
 
 CVPixelBufferRef DarwinVideoEncoder::createPixelBuffer() const {
-  const auto attributes = createPixelBufferAttributes(mAlpha);
+  const bool p010 = mInputBuffer != nullptr &&
+                    mInputBuffer->getFormat() == PixelFormat::kFormatP010;
+  const auto attributes = createPixelBufferAttributes(mAlpha, p010);
   if (attributes == nullptr) {
     MINILOG_ERROR("the attributes of the encoder pixel buffer could not be created");
     return nullptr;
   }
+  const auto pixelFormat = static_cast<OSType>(
+    mAlpha ? kCVPixelFormatType_32BGRA
+           : p010 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                  : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
   CVPixelBufferRef pixelBuffer = nullptr;
-  const auto status = CVPixelBufferCreate(kCFAllocatorDefault, mWidth, mHeight,
-    mAlpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+  const auto status = CVPixelBufferCreate(kCFAllocatorDefault, mWidth, mHeight, pixelFormat,
     attributes, &pixelBuffer);
   CFRelease(attributes);
   if (status != kCVReturnSuccess || pixelBuffer == nullptr) {
-    MINILOG_ERROR("failed to allocate a {}x{} nv12 pixel buffer: {}", mWidth, mHeight,
+    MINILOG_ERROR("failed to allocate a {}x{} encoder pixel buffer: {}", mWidth, mHeight,
       static_cast<int>(status));
     return nullptr;
   }
@@ -635,7 +646,10 @@ bool DarwinVideoEncoder::copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& f
   if (const auto i420 = frame->asI420PixelBuffer(); i420 != nullptr) {
     return copyI420Planes(*i420, luma, lumaStride, chroma, chromaStride);
   }
-  MINILOG_ERROR("the video encoder takes nv12 or i420 frames, the frame is the pixel format {}",
+  if (const auto p010 = frame->asP010PixelBuffer(); p010 != nullptr) {
+    return copyP010Planes(*p010, luma, lumaStride, chroma, chromaStride);
+  }
+  MINILOG_ERROR("the video encoder takes nv12, i420 or p010 frames, the frame is the pixel format {}",
     static_cast<int>(frame->getFormat()));
   return false;
 }
@@ -650,6 +664,30 @@ bool DarwinVideoEncoder::copyNV12Planes(const NV12PixelBuffer& source, uint8_t* 
   // The interleaved chroma row of the picture is two bytes per sample, and the source may pad it.
   const auto chromaBytes = std::min(static_cast<size_t>(2 * ((mWidth + 1) / 2)),
     static_cast<size_t>(source.strideUV()));
+  if (lumaBytes == 0 || chromaBytes == 0) {
+    return false;
+  }
+  const auto chromaRows = (mHeight + 1) / 2;
+  for (int row = 0; row < mHeight; ++row) {
+    memcpy(luma + static_cast<ptrdiff_t>(row) * lumaStride,
+      source.dataY() + static_cast<ptrdiff_t>(row) * source.strideY(), lumaBytes);
+  }
+  for (int row = 0; row < chromaRows; ++row) {
+    memcpy(chroma + static_cast<ptrdiff_t>(row) * chromaStride,
+      source.dataUV() + static_cast<ptrdiff_t>(row) * source.strideUV(), chromaBytes);
+  }
+  return true;
+}
+
+bool DarwinVideoEncoder::copyP010Planes(const P010PixelBuffer& source, uint8_t* luma,
+  size_t lumaStride, uint8_t* chroma, size_t chromaStride) const {
+  if (source.strideY() <= 0 || source.strideUV() <= 0) {
+    return false;
+  }
+  const auto lumaBytes = std::min(static_cast<size_t>(mWidth) * 2,
+    static_cast<size_t>(source.strideY()));
+  const auto chromaBytes = std::min(
+    static_cast<size_t>((mWidth + 1) / 2) * 4, static_cast<size_t>(source.strideUV()));
   if (lumaBytes == 0 || chromaBytes == 0) {
     return false;
   }
