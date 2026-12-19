@@ -166,8 +166,8 @@ std::shared_ptr<PixelBuffer> createIOSurfacePixelBuffer(CVPixelBufferRef pixelBu
   if (pixelBuffer == nullptr || width <= 0 || height <= 0) {
     return nullptr;
   }
-  if (format != PixelFormat::kFormatNV12 && format != PixelFormat::kFormatBGRA &&
-      format != PixelFormat::kFormatRGBA) {
+  if (format != PixelFormat::kFormatNV12 && format != PixelFormat::kFormatP010 &&
+      format != PixelFormat::kFormatBGRA && format != PixelFormat::kFormatRGBA) {
     return nullptr;
   }
   return PixelBuffer::create(std::make_shared<IOSurfacePixelBufferStorage>(pixelBuffer, width,

@@ -37,9 +37,9 @@ namespace coral {
  * `nativeHandle(PixelBufferNativeHandleKind::IOSurface)`, which is what a Metal or OpenGL consumer
  * imports. The handle also locks the planes for a CPU consumer, because an IOSurface is mappable.
  *
- * @param pixelBuffer The pixel buffer to wrap. Its format must be one of the bi-planar 4:2:0 formats
- *                    (NV12) or a packed 32 bit format (BGRA), which `coral::PixelBuffer::format()`
- *                    reports as `kFormatNV12` / `kFormatBGRA`.
+ * @param pixelBuffer The pixel buffer to wrap. Its format must be one of the bi-planar 4:2:0
+ *                    formats (NV12 or P010) or a packed 32 bit format (BGRA/RGBA), which
+ *                    `coral::PixelBuffer::format()` reports as the matching format.
  * @param release     Called when the handle is released or destroyed, which is how a decoder buffer
  *                    that backs the pixel buffer returns to its producer.
  */
