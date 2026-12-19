@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 
 namespace coral {
 
@@ -66,6 +67,8 @@ private:
   ~MediaEngine() = default;
 
   std::atomic_bool prepared = false;
+  /** Serializes the one-time registration so no caller observes a partially built engine. */
+  std::mutex factoryMutex;
 
   std::unique_ptr<AudioCodecFactory> audioCodecFactory;
   std::unique_ptr<ExtractorFactory> extractorFactory;
