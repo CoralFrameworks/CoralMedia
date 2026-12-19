@@ -778,16 +778,17 @@ void DarwinVideoDecoder::onFrameDecoded(const OSStatus status, CVImageBufferRef 
     return;
   }
 
-  // VideoToolbox calls back in decode order. A frame is held until a later frame with a larger
+  // VideoToolbox calls back in decode order. A frame is held until a frame with an equal or larger
   // presentation time arrives; then every held frame can be handed out sorted by presentation time.
-  // For a stream without reordering this only holds the current frame until the next one arrives,
-  // and for a B-frame run it emits the whole run in display order as soon as the next P frame is
-  // decoded, so the caller never sees the decode order.
+  // Equal times matter for pre-roll that an edit list trims: it all maps to the start time, and
+  // waiting for a strictly larger timestamp left the reorder buffer full and the decoder produced
+  // no frame at all. For a B-frame run a larger P frame still flushes the whole run in display
+  // order, so the caller never sees the decode order.
   {
     std::lock_guard<std::mutex> lock(mFrameMutex);
     if (!mReorderFrames.empty()) {
       const auto maxPresentationTimeUs = mReorderFrames.rbegin()->first;
-      if (timeUs > maxPresentationTimeUs) {
+      if (timeUs >= maxPresentationTimeUs) {
         for (auto& entry : mReorderFrames) {
           if (mPendingFrames.size() >= MAX_PENDING_FRAMES) {
             mPendingFrames.pop_front();

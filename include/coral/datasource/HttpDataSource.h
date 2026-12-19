@@ -68,7 +68,7 @@ public:
   /**
    * Returns the status code of the response of the request that is open, or 0 when none is.
    */
-  [[nodiscard]] virtual int getResponseCode() const = 0;
+  [[nodiscard]] int getResponseCode() const override = 0;
 
 protected:
   AVHttpDataSource() = default;

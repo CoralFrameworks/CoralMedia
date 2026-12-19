@@ -39,6 +39,7 @@ DarwinAudioEncoder::~DarwinAudioEncoder() {
 }
 
 bool DarwinAudioEncoder::configure(const std::shared_ptr<MediaFormat>& format) {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   release();
 
   if (format == nullptr) {
@@ -238,6 +239,7 @@ bool DarwinAudioEncoder::createOutputFormat(const std::shared_ptr<MediaFormat>& 
 }
 
 void DarwinAudioEncoder::start() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   if (!mConfigured) {
     return;
   }
@@ -249,10 +251,12 @@ void DarwinAudioEncoder::start() {
 }
 
 void DarwinAudioEncoder::stop() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   flush();
 }
 
 void DarwinAudioEncoder::flush() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   if (mConverter != nullptr) {
     // Drops the pcm frames the encoder buffers internally.
     AudioConverterReset(mConverter);
@@ -267,6 +271,7 @@ void DarwinAudioEncoder::flush() {
 }
 
 void DarwinAudioEncoder::release() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   if (mConverter != nullptr) {
     AudioConverterDispose(mConverter);
     mConverter = nullptr;
@@ -304,6 +309,7 @@ void DarwinAudioEncoder::resetInputProcState() {
 }
 
 std::shared_ptr<AVSampleBuffer> DarwinAudioEncoder::dequeueInputBuffer() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   if (!mConfigured || mInputEndOfStream || mInputDequeued || mInputBuffer == nullptr) {
     return nullptr;
   }
@@ -313,6 +319,7 @@ std::shared_ptr<AVSampleBuffer> DarwinAudioEncoder::dequeueInputBuffer() {
 }
 
 void DarwinAudioEncoder::queueInputBuffer(std::shared_ptr<AVSampleBuffer> inputBuffer) {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   if (inputBuffer == nullptr) {
     return;
   }
@@ -501,6 +508,7 @@ void DarwinAudioEncoder::padQueuedChunks() {
 }
 
 std::shared_ptr<AVPacketBuffer> DarwinAudioEncoder::dequeueOutputBuffer() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   if (!mConfigured || mConverter == nullptr || mPacketBuffer == nullptr) {
     return nullptr;
   }
@@ -566,12 +574,14 @@ std::shared_ptr<AVPacketBuffer> DarwinAudioEncoder::dequeueOutputBuffer() {
 
 void DarwinAudioEncoder::releaseOutputBuffer(const std::shared_ptr<AVPacketBuffer>& outputBuffer,
   const bool render) {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   // The packet buffer is owned by the encoder and reused for every packet.
   static_cast<void>(outputBuffer);
   static_cast<void>(render);
 }
 
 void DarwinAudioEncoder::signalEndOfInputStream() {
+  const std::lock_guard<std::recursive_mutex> lock(mStateMutex);
   mInputEndOfStream = true;
 }
 

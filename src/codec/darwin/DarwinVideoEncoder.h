@@ -161,7 +161,8 @@ private:
 
   bool mConfigured = false;
   bool mInputDequeued = false;
-  bool mInputEndOfStream = false;
+  /** Written by the input thread and read by the writer thread draining dequeueOutputBuffer(). */
+  std::atomic_bool mInputEndOfStream { false };
   bool mOutputEndOfStream = false;
 
   VTCompressionSessionRef mSession = nullptr;

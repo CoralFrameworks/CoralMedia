@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace coral {
@@ -122,6 +123,13 @@ private:
   static constexpr int DEFAULT_INPUT_FRAMES_PER_CALL = 1024;
   static constexpr int MAXIMUM_INPUT_FRAMES_PER_CALL = 16384;
 
+  /**
+   * Serializes the input-side producer and the output-side consumer. The writer thread drains
+   * dequeueOutputBuffer() while the input's own event thread appends to mChunks through
+   * queueInputBuffer(); AudioConverterFillComplexBuffer() calls inputProc() synchronously under
+   * the same call, so the lock is recursive.
+   */
+  mutable std::recursive_mutex mStateMutex;
   AudioConverterRef mConverter = nullptr;
   AudioFormatType mCodecType;
 
