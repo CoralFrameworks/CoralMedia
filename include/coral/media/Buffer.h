@@ -25,7 +25,6 @@
 namespace coral {
 
 class AVPacketBuffer;
-class AVPixelBuffer;
 class AVSampleBuffer;
 
 /**
@@ -165,7 +164,6 @@ public:
   virtual void timeUs(int64_t timeUs) = 0;
 
   virtual std::shared_ptr<AVPacketBuffer> asPacketBuffer() { return nullptr; }
-  virtual std::shared_ptr<AVPixelBuffer> asPixelBuffer() { return nullptr; }
   virtual std::shared_ptr<AVSampleBuffer> asSampleBuffer() { return nullptr; }
 
 protected:

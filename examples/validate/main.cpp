@@ -275,7 +275,7 @@ StageResult encodeVideo(EncodedTrack& track) {
   };
 
   for (int index = 0; index < VIDEO_FRAME_COUNT; ++index) {
-    std::shared_ptr<AVPixelBuffer> input;
+    std::shared_ptr<PixelBuffer> input;
     int guard = 0;
     while (input == nullptr && guard++ < 1000) {
       input = encoder->dequeueInputBuffer();
@@ -290,40 +290,45 @@ StageResult encodeVideo(EncodedTrack& track) {
     }
 
     // A moving gradient, written into whichever layout the encoder's input buffer uses.
-    if (input->getFormat() == PixelFormat::kFormatI420) {
-      auto i420 = input->asI420PixelBuffer();
-      for (int row = 0; row < VIDEO_HEIGHT; ++row) {
-        auto* rowData = i420->mutableDataY() + static_cast<ptrdiff_t>(row) * i420->strideY();
-        for (int column = 0; column < VIDEO_WIDTH; ++column) {
-          rowData[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
+    PixelBufferPlane planes[4] = {};
+    uint32_t planeCount = 0;
+    if (input->lock(PixelBufferLockMode::Write, planes, &planeCount)) {
+      const int chromaWidth = (VIDEO_WIDTH + 1) / 2;
+      const int chromaHeight = (VIDEO_HEIGHT + 1) / 2;
+      if (input->format() == PixelFormat::kFormatI420 && planeCount >= 3) {
+        for (int row = 0; row < VIDEO_HEIGHT; ++row) {
+          auto* rowData = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
+          for (int column = 0; column < VIDEO_WIDTH; ++column) {
+            rowData[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
+          }
+        }
+        for (int row = 0; row < chromaHeight; ++row) {
+          auto* u = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+          auto* v = planes[2].data + static_cast<ptrdiff_t>(row) * planes[2].rowBytes;
+          for (int column = 0; column < chromaWidth; ++column) {
+            u[column] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
+            v[column] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
+          }
+        }
+      } else if (input->format() == PixelFormat::kFormatNV12 && planeCount >= 2) {
+        for (int row = 0; row < VIDEO_HEIGHT; ++row) {
+          auto* rowData = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
+          for (int column = 0; column < VIDEO_WIDTH; ++column) {
+            rowData[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
+          }
+        }
+        for (int row = 0; row < chromaHeight; ++row) {
+          auto* uv = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+          for (int column = 0; column < chromaWidth; ++column) {
+            uv[column * 2] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
+            uv[column * 2 + 1] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
+          }
         }
       }
-      for (int row = 0; row < i420->chromaHeight(); ++row) {
-        auto* u = i420->mutableDataU() + static_cast<ptrdiff_t>(row) * i420->strideU();
-        auto* v = i420->mutableDataV() + static_cast<ptrdiff_t>(row) * i420->strideV();
-        for (int column = 0; column < i420->chromaWidth(); ++column) {
-          u[column] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
-          v[column] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
-        }
-      }
-    } else {
-      auto nv12 = input->asNV12PixelBuffer();
-      for (int row = 0; row < VIDEO_HEIGHT; ++row) {
-        auto* rowData = nv12->mutableDataY() + static_cast<ptrdiff_t>(row) * nv12->strideY();
-        for (int column = 0; column < VIDEO_WIDTH; ++column) {
-          rowData[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
-        }
-      }
-      for (int row = 0; row < nv12->chromaHeight(); ++row) {
-        auto* uv = nv12->mutableDataUV() + static_cast<ptrdiff_t>(row) * nv12->strideUV();
-        for (int column = 0; column < nv12->chromaWidth(); ++column) {
-          uv[column * 2] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
-          uv[column * 2 + 1] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
-        }
-      }
+      input->unlock();
     }
 
-    input->timeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
+    input->setTimeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
     encoder->queueInputBuffer(input);
     drain();
   }
@@ -526,11 +531,9 @@ int64_t decodeVideo(const DemuxedTrack& track, std::string& detail) {
         return false;
       }
       if (frame->isEndOfStream()) {
-        frame->release();
         return true;
       }
       frames++;
-      frame->release();
     }
   };
 
@@ -587,7 +590,6 @@ int64_t decodeAudio(const DemuxedTrack& track, std::string& detail) {
         return false;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
       const auto bytesPerFrame = static_cast<int64_t>(MediaUtils::getBytesPerFrame(

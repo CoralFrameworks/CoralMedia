@@ -17,11 +17,11 @@
 #ifndef CORAL_CODEC_VIDEO_FRAME_RENDERER_H
 #define CORAL_CODEC_VIDEO_FRAME_RENDERER_H
 
+#include <coral/media/PixelBuffer.h>
+
 #include <memory>
 
 namespace coral {
-
-class AVPixelBuffer;
 
 /**
  * A sink for decoded video frames.
@@ -37,7 +37,7 @@ public:
   /**
    * Sets the output buffer to be rendered. The renderer owns the buffer and must release it.
    */
-  virtual void setOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) = 0;
+  virtual void setOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer) = 0;
 };
 
 } // namespace coral

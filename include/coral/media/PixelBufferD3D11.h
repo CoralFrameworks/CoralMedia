@@ -17,7 +17,7 @@
 #ifndef CORAL_MEDIA_PIXEL_BUFFER_D3D11_H
 #define CORAL_MEDIA_PIXEL_BUFFER_D3D11_H
 
-#include <coral/media/PixelBufferHandle.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <functional>
 #include <memory>
@@ -35,12 +35,13 @@ namespace coral {
  * graph samples it. GPU completion order is deliberately not encoded here yet: the later SyncToken
  * phase adds that explicitly.
  *
- * @param release Called when the handle is released or destroyed, which is how a decoder buffer
- *                that backs the texture returns to its producer.
+ * @param release     Called when the handle is released or destroyed, which is how a decoder
+ *                    buffer that backs the texture returns to its producer.
+ * @param subresource The texture array slice this frame names; 0 for a plain texture.
  */
 std::shared_ptr<PixelBuffer> createD3D11PixelBuffer(ID3D11Texture2D* texture, int width, int height,
   PixelFormat format, const ColorInfo& color = {}, int64_t timeUs = 0,
-  std::function<void()> release = nullptr);
+  std::function<void()> release = nullptr, uint32_t subresource = 0);
 
 } // namespace coral
 

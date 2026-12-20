@@ -58,8 +58,7 @@ The Windows implementation is built on the Media Foundation framework (`mfplat`,
   codecs are the ones the platform provides, for example AAC, MP3, AC3 and FLAC audio and H.264
   video. The audio/video samples are handed over in the Annex B format, which is the format the
   Media Foundation video decoders expect.
-* `src/win/D3D11VAVideoDecoder.*`, `src/win/H264DxvaParser.*`,
-  `src/win/D3D11VAHardwarePixelBuffer.*` — the zero-copy H.264 decoder based on Direct3D 11 Video
+* `src/win/D3D11VAVideoDecoder.*`, `src/win/H264DxvaParser.*` — the zero-copy H.264 decoder based on Direct3D 11 Video
   Acceleration. A Media Foundation decoder owns its output surface and exposes no completion signal
   for the driver's write into it, so a renderer that samples the surface right after `ProcessOutput`
   can read a picture the GPU is still writing; that is the tearing the zero-copy EffectEngine input
@@ -68,7 +67,7 @@ The Windows implementation is built on the Media Foundation framework (`mfplat`,
   `HardwareVideoSurface`, submits the picture parameters, the slice data and the short slice control
   table through `ID3D11VideoContext`, and knows exactly when `DecoderEndFrame` completed. It waits on
   a `D3D11_QUERY_EVENT` of its immediate context before a frame is handed out, so every
-  `HardwarePixelBuffer` is complete when the renderer samples it.
+  `PixelBuffer` is complete when the renderer samples it.
   The H.264 access units are parsed by `H264DxvaParser` (Annex B or AVCC, SPS/PPS, slice header,
   picture order count, reference picture marking), and the decoder maintains the decoded picture
   buffer, the sliding window and the MMCO commands, reorders the output by picture order count, and
@@ -108,11 +107,13 @@ auto decoder = coral::CreateBuiltinVideoCodecFactory()->createVideoDecoder(
 decoder->configure(trackFormat, std::make_shared<D3d11HardwareSurface>());
 
 auto frame = decoder->dequeueOutputBuffer();
-if (auto hardware = std::dynamic_pointer_cast<coral::HardwarePixelBuffer>(frame)) {
+if (frame != nullptr && frame->info().storage == coral::PixelBufferStorageType::D3D11Texture) {
   // The decoded picture is a slice of the decoder's D3D11 texture array; no pixels were copied, and
   // the decoder already waited for the GPU write of that picture.
-  auto* texture = static_cast<ID3D11Texture2D*>(hardware->getNativeTexture());
-  const auto subresource = hardware->getSubresource();
+  void* handle = nullptr;
+  uint32_t subresource = 0;
+  frame->nativeHandle(coral::PixelBufferNativeHandleKind::D3D11Texture2D, &handle, &subresource);
+  auto* texture = static_cast<ID3D11Texture2D*>(handle);
 }
 ```
 
@@ -120,8 +121,8 @@ if (auto hardware = std::dynamic_pointer_cast<coral::HardwarePixelBuffer>(frame)
 decoder produce one packed BGRA texture per frame (through the device's video processor), which is
 what a consumer that samples a single RGBA texture wants, and the default NV12 layout is what a YUV
 consumer (the video processor of the player, for example) wants. The window and the effect graph are
-free to keep the `HardwarePixelBuffer` while more frames are decoded: the buffer keeps its texture
-alive and its slot returns to the decoder only when the last reference is released.
+free to keep the `PixelBuffer` while more frames are decoded: the frame keeps its texture alive and
+its slot returns to the decoder only when the last handle is released.
 
 ## Implementation of the Apple platforms
 
@@ -165,14 +166,13 @@ macOS and iOS share one implementation, `src/darwin`, built on the system media 
   decoder of the same codec otherwise. The encoder is a `VTCompressionSession` with frame
   reordering disabled, which keeps decode order and presentation order the same and lets the muxer
   write the packets in the order it receives them.
-* `src/darwin/DarwinHardwarePixelBuffer.*` — the zero-copy frame. When the decoder is configured
-  with a `HardwareVideoSurface`, the decompression session emits `CVPixelBuffer`s backed by an
-  `IOSurface`, and the decoder hands them out as a `HardwarePixelBuffer` instead of copying them to
-  a CPU buffer. `getNativeTexture()` returns the `CVPixelBufferRef` (what
-  `CVMetalTextureCacheCreateTextureFromImage` takes), and `asPixelBufferHandle()` wraps the same
-  buffer as a `PixelBuffer` whose storage is `IOSurface`, so a Metal/OpenGL consumer imports the
-  surface without a copy. A decoder that cannot decode in hardware, or that was configured without a
-  hardware surface, still produces the same frames as CPU `NV12PixelBuffer`s.
+* The zero-copy frame lives in a `PixelBuffer` whose storage is `IOSurface`. When the decoder is
+  configured with a `HardwareVideoSurface`, the decompression session emits `CVPixelBuffer`s backed
+  by an `IOSurface`, and the decoder hands them out as that handle instead of copying them to a CPU
+  buffer. `nativeHandle(PixelBufferNativeHandleKind::IOSurface, ...)` returns the surface (which a
+  Metal or OpenGL texture cache imports without a copy). A decoder that cannot decode in hardware,
+  or that was configured without a hardware surface, still produces the same frames as CPU NV12
+  `PixelBuffer`s.
 * `src/darwin/DarwinAudioFileReader.*` — the `AudioFileReader` based on `ExtAudioFile`, decoding the
   audio of the file to 16 bit PCM.
 * `src/darwin/DarwinAudioFileWriter.*` — the `AudioFileWriter` based on `ExtAudioFile`, writing the
@@ -185,8 +185,8 @@ and iOS.
 
 ### The zero-copy frame path
 
-A decoder that is configured with a `HardwareVideoSurface` produces `HardwarePixelBuffer` frames
-instead of `NV12PixelBuffer` frames. The surface only has to say that it is valid; VideoToolbox does
+A decoder that is configured with a `HardwareVideoSurface` produces IOSurface-backed `PixelBuffer`
+frames instead of CPU NV12 ones. The surface only has to say that it is valid; VideoToolbox does
 not need a Metal device to allocate the `CVPixelBuffer`s, so `getNativeDevice()` may return null:
 
 ```cpp
@@ -203,16 +203,17 @@ auto decoder = coral::CreateBuiltinVideoCodecFactory()->createVideoDecoder(
 decoder->configure(trackFormat, std::make_shared<MetalHardwareSurface>());
 
 auto frame = decoder->dequeueOutputBuffer();
-if (auto hardware = std::dynamic_pointer_cast<coral::HardwarePixelBuffer>(frame)) {
-  // The decoded frame is a CVPixelBuffer; no pixels were copied.
-  auto* pixelBuffer = static_cast<CVPixelBufferRef>(hardware->getNativeTexture());
-  // The same buffer as a backend-neutral handle whose storage is an IOSurface.
-  auto handle = hardware->asPixelBufferHandle();
+if (frame != nullptr && frame->info().storage == coral::PixelBufferStorageType::IOSurface) {
+  // The decoded frame is an IOSurface-backed PixelBuffer; no pixels were copied.
+  void* handle = nullptr;
+  uint32_t subresource = 0;
+  frame->nativeHandle(coral::PixelBufferNativeHandleKind::IOSurface, &handle, &subresource);
+  auto* surface = static_cast<IOSurfaceRef>(handle);
 }
 ```
 
 A frame that a hardware decoder cannot produce -- a stream the platform decodes in software, or a
-decoder configured without a surface -- arrives as a CPU `NV12PixelBuffer` instead, so a caller can
+decoder configured without a surface -- arrives as a CPU NV12 `PixelBuffer` instead, so a caller can
 always consume the frame and only loses the zero-copy property.
 
 ### Building on Apple platforms

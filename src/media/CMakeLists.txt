@@ -19,7 +19,9 @@ set(PUBLIC_HDRS
     ${PUBLIC_HDR_DIR}/coral/media/MetadataEntries.h
     ${PUBLIC_HDR_DIR}/coral/media/PacketBuffer.h
     ${PUBLIC_HDR_DIR}/coral/media/PixelBuffer.h
-    ${PUBLIC_HDR_DIR}/coral/media/PixelBufferHandle.h
+    ${PUBLIC_HDR_DIR}/coral/media/PixelBufferCpu.h
+    ${PUBLIC_HDR_DIR}/coral/media/PixelBufferLockGuard.h
+    ${PUBLIC_HDR_DIR}/coral/media/PixelBufferPool.h
     ${PUBLIC_HDR_DIR}/coral/media/PixelBufferD3D11.h
     ${PUBLIC_HDR_DIR}/coral/media/PixelBufferAndroid.h
     ${PUBLIC_HDR_DIR}/coral/media/PixelBufferIOSurface.h
@@ -40,8 +42,9 @@ set(SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/ostream.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PacketBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PathUtils.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/PixelBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PixelBufferHandle.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/PixelBufferCpu.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/PixelBufferPool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SampleBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeRange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Types.cpp

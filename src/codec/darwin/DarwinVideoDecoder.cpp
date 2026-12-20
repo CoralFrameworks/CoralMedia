@@ -18,13 +18,15 @@
 
 #include "DarwinVideoDecoder.h"
 
-#include "DarwinHardwarePixelBuffer.h"
 #include "DarwinMediaUtils.h"
 
 #include <coral/codec/HardwareVideo.h>
 
 #include <coral/media/Definitions.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBufferLockGuard.h>
+#include <coral/media/PixelBufferIOSurface.h>
 #include <minilog/log.h>
 
 #include <algorithm>
@@ -93,8 +95,7 @@ bool isFourByteLengthPrefixed(const uint8_t* data, const size_t size) {
 }
 
 /** The attributes which make the session produce a surface a GPU can sample. */
-CFMutableDictionaryRef createDestinationImageBufferAttributes(
-    const HardwarePixelBuffer::TextureFormat hardwareFormat) {
+CFMutableDictionaryRef createDestinationImageBufferAttributes(const PixelFormat hardwareFormat) {
   auto attributes = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
     &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
   if (attributes == nullptr) {
@@ -102,9 +103,9 @@ CFMutableDictionaryRef createDestinationImageBufferAttributes(
   }
 
   const auto pixelFormat = static_cast<int32_t>(
-    hardwareFormat == HardwarePixelBuffer::TextureFormat::kRgba
+    hardwareFormat == PixelFormat::kFormatBGRA
       ? kCVPixelFormatType_32BGRA
-      : hardwareFormat == HardwarePixelBuffer::TextureFormat::kP010
+      : hardwareFormat == PixelFormat::kFormatP010
         ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
         : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
   auto formatNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pixelFormat);
@@ -272,7 +273,9 @@ ColorInfo mergeColorInfo(const ColorInfo& container, const ColorInfo& codec) {
 
 } // namespace anonymous
 
-DarwinVideoDecoder::DarwinVideoDecoder() = default;
+DarwinVideoDecoder::DarwinVideoDecoder()
+  : mOutstandingOutputCount(std::make_shared<std::atomic_int>(0)) {
+}
 
 DarwinVideoDecoder::~DarwinVideoDecoder() {
   release();
@@ -332,7 +335,6 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   // A hardware surface can honour the format's process format: BGRA lets a consumer that samples one
   // RGBA texture stay zero-copy, while the default NV12 is what a YUV consumer wants. A format
   // without a process format, or a CPU decode, keeps the platform default.
-  mHardwareTextureFormat = HardwarePixelBuffer::TextureFormat::kNv12;
   mHardwarePixelFormat = PixelFormat::kFormatNV12;
   if (mHardwareSurface != nullptr) {
     const auto requested = format->getProcessFormat();
@@ -343,10 +345,8 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
     if (requested == PixelFormat::kFormatP010 || (hdr && requested != PixelFormat::kFormatBGRA)) {
       // 10-bit YUV is the decoder layout that preserves HDR10/HLG precision. A BGRA request still
       // wins because a consumer that explicitly asked for packed RGB wants one texture.
-      mHardwareTextureFormat = HardwarePixelBuffer::TextureFormat::kP010;
       mHardwarePixelFormat = PixelFormat::kFormatP010;
     } else if (requested == PixelFormat::kFormatBGRA) {
-      mHardwareTextureFormat = HardwarePixelBuffer::TextureFormat::kRgba;
       mHardwarePixelFormat = PixelFormat::kFormatBGRA;
     } else if (requested != PixelFormat::kFormatInvalid &&
                requested != PixelFormat::kFormatNV12) {
@@ -373,8 +373,7 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   callbackRecord.decompressionOutputRefCon = this;
 
   // The attributes are copied by the session, the specification is only read while it is created.
-  const auto createSession = [&](const HardwarePixelBuffer::TextureFormat hardwareFormat,
-                                 OSStatus* outStatus) {
+  const auto createSession = [&](const PixelFormat hardwareFormat, OSStatus* outStatus) {
     const auto attributes = createDestinationImageBufferAttributes(hardwareFormat);
     if (attributes == nullptr) {
       *outStatus = kVTParameterErr;
@@ -387,21 +386,20 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   };
 
   OSStatus status = noErr;
-  createSession(mHardwareTextureFormat, &status);
+  createSession(mHardwarePixelFormat, &status);
   if ((status != noErr || mSession == nullptr) &&
-      (mHardwareTextureFormat == HardwarePixelBuffer::TextureFormat::kRgba ||
-       mHardwareTextureFormat == HardwarePixelBuffer::TextureFormat::kP010)) {
+      (mHardwarePixelFormat == PixelFormat::kFormatBGRA ||
+       mHardwarePixelFormat == PixelFormat::kFormatP010)) {
     // Some VideoToolbox decoders cannot deliver 32BGRA. Keep the session usable by falling back to
     // the platform layout; the consumer can then convert the frame itself.
     MINILOG_WARN("VideoToolbox could not create the requested session ({}); falling back to NV12",
                  static_cast<int>(status));
-    mHardwareTextureFormat = HardwarePixelBuffer::TextureFormat::kNv12;
     mHardwarePixelFormat = PixelFormat::kFormatNV12;
     {
       std::lock_guard<std::mutex> lock(mFormatMutex);
       rebuildOutputFormatLocked();
     }
-    createSession(mHardwareTextureFormat, &status);
+    createSession(mHardwarePixelFormat, &status);
   }
   if (decoderSpecification != nullptr) {
     CFRelease(decoderSpecification);
@@ -426,7 +424,7 @@ bool DarwinVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
   mDrainRequested = false;
   mInputDequeued = false;
   mFrameIndex = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
   mHardwareAccelerationLogged = false;
   // A consumer which seeks sets the start time again; a fresh stream starts at its beginning.
   mOutputStartTimeUs = Definitions::kTimeUnset;
@@ -468,7 +466,7 @@ bool DarwinVideoDecoder::recreateSession() {
   VTDecompressionOutputCallbackRecord callbackRecord {};
   callbackRecord.decompressionOutputCallback = &DarwinVideoDecoder::decompressionOutputCallback;
   callbackRecord.decompressionOutputRefCon = this;
-  const auto attributes = createDestinationImageBufferAttributes(mHardwareTextureFormat);
+  const auto attributes = createDestinationImageBufferAttributes(mHardwarePixelFormat);
   if (attributes == nullptr) {
     if (specification != nullptr) CFRelease(specification);
     return false;
@@ -521,14 +519,13 @@ void DarwinVideoDecoder::release() {
     mOutputColorInfo = ColorInfo();
   }
   mHardwareSurface.reset();
-  mHardwareTextureFormat = HardwarePixelBuffer::TextureFormat::kNv12;
   mHardwarePixelFormat = PixelFormat::kFormatNV12;
   mInputDequeued = false;
   mInputEndOfStream = true;
   mOutputEndOfStream = true;
   mDrainRequested = false;
   mFrameIndex = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
   mHardwareAccelerationLogged = false;
   mConfigured = false;
   mWaitingForKeyframe = false;
@@ -541,7 +538,7 @@ void DarwinVideoDecoder::resetStreamState() {
   mOutputEndOfStream = false;
   mDrainRequested = false;
   mFrameIndex = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
 }
 
 void DarwinVideoDecoder::drainAsynchronousFrames() {
@@ -559,7 +556,7 @@ void DarwinVideoDecoder::drainAsynchronousFrames() {
 }
 
 void DarwinVideoDecoder::flushReorderFrames() {
-  std::vector<std::shared_ptr<AVPixelBuffer>> ordered;
+  std::vector<std::shared_ptr<PixelBuffer>> ordered;
   {
     std::lock_guard<std::mutex> lock(mFrameMutex);
     ordered.reserve(mReorderFrames.size());
@@ -580,7 +577,7 @@ std::shared_ptr<AVPacketBuffer> DarwinVideoDecoder::dequeueInputBuffer() {
   if (mInputDequeued || mInputEndOfStream) {
     return nullptr;
   }
-  if (mOutstandingOutputCount.load() >= MAX_OUTSTANDING_FRAMES) {
+  if (mOutstandingOutputCount->load() >= MAX_OUTSTANDING_FRAMES) {
     return nullptr;
   }
   {
@@ -769,7 +766,7 @@ void DarwinVideoDecoder::onFrameDecoded(const OSStatus status, CVImageBufferRef 
   const auto outputStartTimeUs = mOutputStartTimeUs.load();
   if (outputStartTimeUs != Definitions::kTimeUnset && timeUs != Definitions::kTimeUnset &&
       timeUs < outputStartTimeUs) {
-    frame->shouldBeSkipped = true;
+    frame->addFlag(PixelBufferFlags::Discard);
   }
   // A frame without a presentation time cannot be placed relative to the others; hand it out in the
   // order the session produced it rather than leaving it in the reorder buffer forever.
@@ -812,34 +809,39 @@ void DarwinVideoDecoder::onFrameDecoded(const OSStatus status, CVImageBufferRef 
   }
 }
 
-std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::createHardwareFrameBuffer(
+std::shared_ptr<PixelBuffer> DarwinVideoDecoder::createHardwareFrameBuffer(
   CVPixelBufferRef pixelBuffer, const int64_t timeUs) {
   const auto width = static_cast<int>(CVPixelBufferGetWidth(pixelBuffer));
   const auto height = static_cast<int>(CVPixelBufferGetHeight(pixelBuffer));
   if (width <= 0 || height <= 0) {
     return nullptr;
   }
+  const auto pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer);
+  const bool biPlanar10 = pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                          pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+  const bool biPlanar8 = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                         pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
   const bool matchesRequestedLayout =
-    mHardwareTextureFormat == HardwarePixelBuffer::TextureFormat::kRgba
+    mHardwarePixelFormat == PixelFormat::kFormatBGRA
       ? isBgra8(pixelBuffer)
-      : isBiPlanar420(pixelBuffer);
+      : (mHardwarePixelFormat == PixelFormat::kFormatP010 ? biPlanar10 : biPlanar8);
   if (!matchesRequestedLayout) {
     // The buffer would be handed out with a format it does not hold, which a consumer would sample
     // as garbage rather than fail on.
     MINILOG_ERROR("the decoded frame does not have the {} layout the decoder asked for, "
                   "the pixel format is {}",
-      mHardwareTextureFormat == HardwarePixelBuffer::TextureFormat::kRgba ? "BGRA" :
-        mHardwareTextureFormat == HardwarePixelBuffer::TextureFormat::kP010 ? "P010" : "NV12",
-      static_cast<unsigned>(CVPixelBufferGetPixelFormatType(pixelBuffer)));
+      mHardwarePixelFormat == PixelFormat::kFormatBGRA ? "BGRA" :
+        mHardwarePixelFormat == PixelFormat::kFormatP010 ? "P010" : "NV12",
+      static_cast<unsigned>(pixelFormat));
     return nullptr;
   }
-  auto frame = std::make_shared<DarwinHardwarePixelBuffer>(this, pixelBuffer, width, height,
-    mHardwareTextureFormat);
-  frame->timeUs(timeUs);
+  auto outstanding = mOutstandingOutputCount;
+  auto frame = createIOSurfacePixelBuffer(pixelBuffer, width, height, mHardwarePixelFormat, {},
+    timeUs, [outstanding] { releaseFrame(outstanding); });
   return frame;
 }
 
-std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::createCpuFrameBuffer(
+std::shared_ptr<PixelBuffer> DarwinVideoDecoder::createCpuFrameBuffer(
   CVPixelBufferRef pixelBuffer, const int64_t timeUs) {
   if (!isBiPlanar420(pixelBuffer) || CVPixelBufferGetPlaneCount(pixelBuffer) < 2) {
     MINILOG_ERROR("the decoded frame is not the bi-planar 4:2:0 the decoder asked for, "
@@ -857,7 +859,20 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::createCpuFrameBuffer(
     return nullptr;
   }
 
-  auto frame = std::make_shared<NV12PixelBuffer>(this, width, height);
+  auto storage = CpuPixelBufferStorage::create(PixelFormat::kFormatNV12, width, height);
+  if (storage == nullptr) {
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+    return nullptr;
+  }
+  auto outstanding = mOutstandingOutputCount;
+  storage->setReleaseCallback([outstanding] { releaseFrame(outstanding); });
+  auto frame = PixelBuffer::create(storage);
+  if (frame == nullptr) {
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+    return nullptr;
+  }
+  frame->setTimeUs(timeUs);
+
   const auto* luma = static_cast<const uint8_t*>(
     CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0));
   const auto* chroma = static_cast<const uint8_t*>(
@@ -865,39 +880,42 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::createCpuFrameBuffer(
   const auto lumaStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0);
   const auto chromaStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1);
   const auto chromaRows = (height + 1) / 2;
-  // The plane may be wider than the picture -- the decoder lines its rows up -- and the frame's
-  // extent is what the consumer uses.
   const auto lumaBytes = std::min(static_cast<size_t>(width), lumaStride);
   const auto chromaBytes = std::min(static_cast<size_t>(2 * ((width + 1) / 2)), chromaStride);
-  if (luma != nullptr) {
+
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard destinationLock(frame);
+  if (luma != nullptr && chroma != nullptr &&
+      destinationLock.lock(PixelBufferLockMode::Write, planes, &planeCount) && planeCount >= 2 &&
+      planes[0].rowBytes > 0 && planes[1].rowBytes > 0) {
+    const auto copyLumaBytes = std::min(lumaBytes, static_cast<size_t>(planes[0].rowBytes));
+    const auto copyChromaBytes = std::min(chromaBytes, static_cast<size_t>(planes[1].rowBytes));
     for (int row = 0; row < height; ++row) {
-      memcpy(frame->mutableDataY() + static_cast<ptrdiff_t>(row) * frame->strideY(),
-        luma + static_cast<ptrdiff_t>(row) * lumaStride, lumaBytes);
+      memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+        luma + static_cast<ptrdiff_t>(row) * lumaStride, copyLumaBytes);
     }
-  }
-  if (chroma != nullptr) {
     for (int row = 0; row < chromaRows; ++row) {
-      memcpy(frame->mutableDataUV() + static_cast<ptrdiff_t>(row) * frame->strideUV(),
-        chroma + static_cast<ptrdiff_t>(row) * chromaStride, chromaBytes);
+      memcpy(planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes,
+        chroma + static_cast<ptrdiff_t>(row) * chromaStride, copyChromaBytes);
     }
   }
   CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
-  frame->timeUs(timeUs);
   return frame;
 }
 
-std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::takePendingFrame() {
+std::shared_ptr<PixelBuffer> DarwinVideoDecoder::takePendingFrame() {
   std::lock_guard<std::mutex> lock(mFrameMutex);
   if (mPendingFrames.empty()) {
     return nullptr;
   }
   auto frame = std::move(mPendingFrames.front());
   mPendingFrames.pop_front();
-  ++mOutstandingOutputCount;
+  ++(*mOutstandingOutputCount);
   return frame;
 }
 
-void DarwinVideoDecoder::pushPendingFrame(std::shared_ptr<AVPixelBuffer> frame) {
+void DarwinVideoDecoder::pushPendingFrame(std::shared_ptr<PixelBuffer> frame) {
   std::lock_guard<std::mutex> lock(mFrameMutex);
   if (mPendingFrames.size() >= MAX_PENDING_FRAMES) {
     // The caller is behind by more than the queue it consumes; the oldest frame is dropped so that
@@ -908,7 +926,7 @@ void DarwinVideoDecoder::pushPendingFrame(std::shared_ptr<AVPixelBuffer> frame) 
 }
 
 void DarwinVideoDecoder::discardPendingFrames() {
-  std::deque<std::shared_ptr<AVPixelBuffer>> frames;
+  std::deque<std::shared_ptr<PixelBuffer>> frames;
   {
     std::lock_guard<std::mutex> lock(mFrameMutex);
     frames.swap(mPendingFrames);
@@ -919,13 +937,15 @@ void DarwinVideoDecoder::discardPendingFrames() {
   frames.clear();
 }
 
-std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::createEndOfStreamBuffer() {
-  auto buffer = AVPixelBuffer::newFlagsOnlyInstance();
-  buffer->setFlags(AVBufferFlags::kEndOfStream);
+std::shared_ptr<PixelBuffer> DarwinVideoDecoder::createEndOfStreamBuffer() {
+  auto buffer = PixelBuffer::createFlagsOnly();
+  if (buffer != nullptr) {
+    buffer->setFlags(PixelBufferFlags::EndOfStream);
+  }
   return buffer;
 }
 
-std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
+std::shared_ptr<PixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
   if (!mConfigured || mSession == nullptr) {
     return nullptr;
   }
@@ -948,7 +968,7 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
     drainAsynchronousFrames();
     return takePendingFrame();
   }
-  if (mOutstandingOutputCount.load() != 0) {
+  if (mOutstandingOutputCount->load() != 0) {
     // The caller still renders a frame of the stream which ended, and the end of the stream must not
     // overtake it.
     return nullptr;
@@ -960,28 +980,21 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
   return createEndOfStreamBuffer();
 }
 
-void DarwinVideoDecoder::releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer,
+void DarwinVideoDecoder::releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer,
   const bool render) {
+  static_cast<void>(outputBuffer);
   static_cast<void>(render);
-  if (outputBuffer) {
-    // The buffer returns to this decoder through recycleBuffer, which releases its outstanding slot.
-    outputBuffer->release();
-  }
+  // The output slot is released by the frame storage's destructor (RAII), not by an explicit call.
 }
 
-void DarwinVideoDecoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) {
-  if (!frameBuffer) {
+void DarwinVideoDecoder::releaseFrame(const std::shared_ptr<std::atomic_int>& outstanding) {
+  if (outstanding == nullptr) {
     return;
   }
-  auto outstanding = mOutstandingOutputCount.load(std::memory_order_relaxed);
-  while (outstanding > 0 &&
-         !mOutstandingOutputCount.compare_exchange_weak(outstanding, outstanding - 1,
-           std::memory_order_relaxed)) {
+  auto count = outstanding->load(std::memory_order_relaxed);
+  while (count > 0 &&
+         !outstanding->compare_exchange_weak(count, count - 1, std::memory_order_relaxed)) {
   }
-  // Nothing else has to happen: a hardware frame owns its pixel buffer and hands it back by being
-  // destroyed, and the CPU frames are not pooled. A pool would have to be cleared before a buffer was
-  // used again, because the flags and the timestamp of the frame it held before would otherwise be
-  // handed out with the frame which takes its place.
 }
 
 void DarwinVideoDecoder::signalEndOfInputStream() {

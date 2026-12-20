@@ -234,7 +234,7 @@ VideoCodecFactoryImpl::createVideoEncoder(const VideoCodecType codecType, const 
 
 #if defined(__APPLE__)
   // VideoToolbox takes its frames through queueInputBuffer, including zero-copy frames whose
-  // pixel buffer a HardwarePixelBuffer carries, so the Android style input SurfaceHolder is not
+  // pixel buffer a D3D11-backed PixelBuffer carries, so the Android style input SurfaceHolder is not
   // used: the encoder is created the same way for both manufacturers.
   static_cast<void>(surfaceHolder);
   static_cast<void>(manufacturer);

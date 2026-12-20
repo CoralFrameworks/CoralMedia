@@ -19,12 +19,12 @@
 
 #include <coral/codec/MediaCodec.h>
 
-#include "WmfHardwarePixelBuffer.h"
 #include "WmfTransform.h"
 
 #include <coral/media/ColorInfo.h>
 #include <coral/media/Configuration.h>
 #include <coral/media/Format.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <d3d11.h>
 #include <mfidl.h>
@@ -41,8 +41,7 @@ namespace coral {
  * The implementation of the VideoDecoder based on the Windows Media Foundation transforms, the
  * decoded frames are delivered in the NV12 or I420 pixel format.
  */
-class WmfVideoDecoder final : public VideoDecoder,
-                              public AVPixelBuffer::Owner<AVPixelBuffer> {
+class WmfVideoDecoder final : public VideoDecoder {
 public:
   WmfVideoDecoder();
 
@@ -73,7 +72,7 @@ public:
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueOutputBuffer() override;
 
   /**
    * Takes the frames the decoder can give into {@code mPendingFrames}, so that nothing is left in the
@@ -82,15 +81,13 @@ public:
   void fillPendingFrames();
 
   /** Returns the next frame the decoder produces, or null when it has none ready. */
-  std::shared_ptr<AVPixelBuffer> dequeueDecodedFrame();
+  std::shared_ptr<PixelBuffer> dequeueDecodedFrame();
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, bool render) override;
+  void releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer, bool render) override;
 
   void signalEndOfInputStream() override;
 
   void setOutputStartTimeUs(int64_t outputStartTimeUs) override;
-
-  void recycleBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) override;
 
   [[nodiscard]] const std::shared_ptr<MediaFormat>& getOutputFormat() const override {
     return mOutputFormat;
@@ -129,30 +126,19 @@ private:
 
   bool pushInputSamples();
 
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   createFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& sample);
 
   /**
-   * @return the frame as a `HardwarePixelBuffer`, or null when this sample is not a D3D11 texture.
+   * @return the frame as a D3D11-backed PixelBuffer, or null when this sample is not a D3D11 texture.
    *
    * A decoder that accepted the device manager may still hand out a CPU sample for a frame (a stream
    * switch, a profile it cannot decode in hardware), and those fall back to the copy path.
    */
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   createHardwareFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& sample);
 
-  std::shared_ptr<AVPixelBuffer> createEndOfStreamBuffer();
-
-  /**
-   * Takes a recycled frame buffer out of the buffer pool, returns nullptr when the pool has none which
-   * fits the current output configuration.
-   *
-   * <p>The buffer is cleared before it is handed out: the flags and the timestamp of the frame it held
-   * before belong to that frame, not to the one which takes its place.
-   */
-  std::shared_ptr<AVPixelBuffer> obtainPooledBuffer();
-
-  void discardBuffers();
+  std::shared_ptr<PixelBuffer> createEndOfStreamBuffer();
 
   [[nodiscard]] bool isAtLeastOutputStartTime(const int64_t timeUs) const {
     return mOutputStartTimeUs == Definitions::kTimeUnset ||
@@ -184,13 +170,6 @@ private:
    * out, and a frame the renderer still holds refers to one of them.
    */
   std::shared_ptr<VideoSurface> mHardwareSurface;
-  /**
-   * The decoder reference a handed-out hardware buffer returns its slice to.
-   *
-   * Shared with the buffers so a frame the renderer still holds after `release()` can outlive this
-   * decoder safely; the destructor clears its owner before the decoder's members go away.
-   */
-  std::shared_ptr<WmfHardwarePixelBuffer::OwnerState> mBufferOwnerState;
   /** The device manager the transform pulls textures through; null when the output is CPU frames. */
   Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> mDeviceManager;
   UINT mDeviceManagerToken = 0;
@@ -220,7 +199,7 @@ private:
    * whose outputs are left in place buffers the frames of the stream for the reordering, and hands them
    * out in an order that is no longer the order of the stream, which a caller can only drop.
    */
-  std::deque<std::shared_ptr<AVPixelBuffer>> mPendingFrames;
+  std::deque<std::shared_ptr<PixelBuffer>> mPendingFrames;
 
   int64_t mOutputStartTimeUs = Definitions::kTimeUnset;
   bool mWmfStarted = false;
@@ -232,15 +211,10 @@ private:
    * one of its output frames is still outstanding makes it produce frames with unrelated
    * timestamps, so the input is paused until that frame comes back to the decoder.
    */
-  std::atomic_int mOutstandingOutputCount { 0 };
+  std::shared_ptr<std::atomic_int> mOutstandingOutputCount;
 
-  /**
-   * Hardware frames the renderer has finished with. `recycleBuffer` only appends to this queue; the
-   * decoder thread drains it, so the render thread never mutates decoder state.
-   */
-  std::mutex mReturnedMutex;
-  std::deque<std::shared_ptr<AVPixelBuffer>> mReturnedFrames;
-  void drainReturnedFrames();
+  /** Decrements the outstanding count from a frame's storage release callback. */
+  static void releaseFrame(const std::shared_ptr<std::atomic_int>& outstanding);
 
   /** The input samples submitted since the last frame the transform produced. */
   int mInputsSinceOutput = 0;
@@ -253,8 +227,6 @@ private:
   /** Set when the MFT rejected an input sample; drives the software-decoder fallback. */
   bool mDecodeError = false;
 
-  mutable std::mutex mPendingLock;
-  std::deque<std::shared_ptr<AVPixelBuffer>> mAvailableBuffers;
 };
 
 } // namespace coral

@@ -17,6 +17,8 @@
 #include "private/ffcodec/SimpleVideoDecoder.h"
 
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/Utilities.h>
 
 #include <minilog/log.h>
@@ -119,26 +121,33 @@ PixelFormat outputPixelFormatFor(const MediaFormat& format) {
   return input;
 }
 
-/** Copies a P010 system-memory frame to a decoder output buffer. */
-void copyP010Frame(const AVFrame* source, P010PixelBuffer* target) {
-  if (source == nullptr || target == nullptr || source->data[0] == nullptr ||
+/** Copies a P010 system-memory frame into the locked planes of a decoder output buffer. */
+bool copyP010Frame(const AVFrame* source, PixelBufferPlane* planes, const uint32_t planeCount) {
+  if (source == nullptr || planes == nullptr || planeCount < 2 || source->data[0] == nullptr ||
       source->data[1] == nullptr) {
-    return;
+    return false;
   }
-  const int rowBytes = target->width() * 2;
-  auto* y = target->mutableDataY();
-  for (int row = 0; row < target->height(); ++row) {
-    std::memcpy(y, source->data[0] + static_cast<ptrdiff_t>(row) * source->linesize[0],
+  const int width = planes[0].width;
+  const int height = planes[0].height;
+  const int chromaWidth = (width + 1) / 2;
+  const int chromaHeight = (height + 1) / 2;
+  const int rowBytes = width * 2;
+  const int chromaRowBytes = chromaWidth * 4;
+  if (planes[0].data == nullptr || planes[1].data == nullptr ||
+      planes[0].rowBytes < rowBytes || planes[1].rowBytes < chromaRowBytes) {
+    return false;
+  }
+  for (int row = 0; row < height; ++row) {
+    std::memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+      source->data[0] + static_cast<ptrdiff_t>(row) * source->linesize[0],
       static_cast<size_t>(rowBytes));
-    y += target->strideY();
   }
-  const int chromaRowBytes = target->chromaWidth() * 4;
-  auto* uv = target->mutableDataUV();
-  for (int row = 0; row < target->chromaHeight(); ++row) {
-    std::memcpy(uv, source->data[1] + static_cast<ptrdiff_t>(row) * source->linesize[1],
+  for (int row = 0; row < chromaHeight; ++row) {
+    std::memcpy(planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes,
+      source->data[1] + static_cast<ptrdiff_t>(row) * source->linesize[1],
       static_cast<size_t>(chromaRowBytes));
-    uv += target->strideUV();
   }
+  return true;
 }
 
 } // namespace anonymous
@@ -167,31 +176,23 @@ void SimpleVideoDecoder::configure(const std::shared_ptr<MediaFormat> &format) {
   }
 }
 
-void SimpleVideoDecoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> decodedBuffer) {
-  SimpleDecoder::releaseOutputBuffer(decodedBuffer);
-}
-
 std::shared_ptr<AVPacketBuffer> SimpleVideoDecoder::createInputBuffer() {
   return std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeVideo);
 }
 
-std::shared_ptr<AVPixelBuffer> SimpleVideoDecoder::createOutputBuffer() {
-  if (outputPixelFormatFor(*mInputFormat) == PixelFormat::kFormatP010) {
-    auto buffer = std::make_shared<P010PixelBuffer>(
-      this, mInputFormat->getWidth(), mInputFormat->getHeight());
+std::shared_ptr<PixelBuffer> SimpleVideoDecoder::createOutputBuffer() {
+  const auto format = outputPixelFormatFor(*mInputFormat);
+  auto buffer = PixelBuffer::createCpu(format, mInputFormat->getWidth(),
+    mInputFormat->getHeight());
+  if (buffer != nullptr) {
     buffer->setColorInfo(mInputFormat->getColorInfo());
-    return buffer;
   }
-  if (mInputFormat->getPixelFormat() == PixelFormat::kFormatNV12) {
-    return std::make_shared<NV12PixelBuffer>(this, mInputFormat->getWidth(), mInputFormat->getHeight());
-  } else {
-    return std::make_shared<I420PixelBuffer>(this, mInputFormat->getWidth(), mInputFormat->getHeight());
-  }
+  return buffer;
 }
 
 std::optional<Error>
 SimpleVideoDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer> &inputBuffer,
-    const std::shared_ptr<AVPixelBuffer> &outputBuffer,
+    const std::shared_ptr<PixelBuffer> &outputBuffer,
     bool reset) {
   if (reset) {
     resetDecoder();
@@ -266,12 +267,12 @@ SimpleVideoDecoder::decodeBuffer(const std::shared_ptr<AVPacketBuffer> &inputBuf
     // can reconstruct one). The output buffer is unpopulated but already carries the packet's
     // timestamp; queueing it delivered a zeroed frame, which the YUV -> RGB conversion renders as a
     // solid green first picture. Release it as skipped instead.
-    outputBuffer->shouldBeSkipped = true;
+    outputBuffer->addFlag(PixelBufferFlags::Discard);
     return std::nullopt;
   } else if (result == CODEC_ERROR_INVALID_DATA) {
-    outputBuffer->setFlags(AVBufferFlags::kDiscard);
+    outputBuffer->setFlags(PixelBufferFlags::Discard);
   } else if (result == CODEC_ERROR_EOF) {
-    outputBuffer->setFlags(AVBufferFlags::kEndOfStream);
+    outputBuffer->setFlags(PixelBufferFlags::EndOfStream);
   }
   return std::nullopt;
 }
@@ -564,7 +565,7 @@ void SimpleVideoDecoder::setupHardwareDecoder(const AVCodec* codec, AVCodecConte
     avcodec_get_name(context->codec_id));
 }
 
-int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_ptr<AVPixelBuffer> &outputBuffer) {
+int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_ptr<PixelBuffer> &outputBuffer) {
   if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
     static int calls = 0;
     if (calls++ < 5) {
@@ -651,84 +652,96 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
   }
   // Copy to output buffer
   auto timeUs = av_rescale_q(mCacheFrame->pts, mCodecContext->time_base, AVRational{1, AV_TIME_BASE});
-  outputBuffer->timeUs(timeUs);
-  auto frameType = outputBuffer->getFormat();
+  outputBuffer->setTimeUs(timeUs);
+  const auto targetInfo = outputBuffer->info();
+  const auto frameType = targetInfo.format;
   if (std::getenv("CORAL_DECODER_DEBUG") != nullptr) {
     static int logged = 0;
     if (logged++ < 3) {
       MINILOG_INFO("decoder debug: frame={} out={} frameSize={}x{} outSize={}x{}", mCacheFrame->format,
-        static_cast<int>(frameType), mCacheFrame->width, mCacheFrame->height, outputBuffer->width(),
-        outputBuffer->height());
+        static_cast<int>(frameType), mCacheFrame->width, mCacheFrame->height, targetInfo.width,
+        targetInfo.height);
     }
   }
-  if (mCacheFrame->format == AV_PIX_FMT_P010LE && frameType == PixelFormat::kFormatP010) {
-    copyP010Frame(mCacheFrame.get(), static_cast<P010PixelBuffer*>(outputBuffer.get()));
-  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P10LE &&
-             frameType == PixelFormat::kFormatP010) {
-    auto buffer = static_cast<P010PixelBuffer*>(outputBuffer.get());
-    libyuv::I010ToP010(
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard outputLock(outputBuffer);
+  if (!outputLock.lock(PixelBufferLockMode::Write, planes, &planeCount)) {
+    av_frame_unref(mCacheFrame.get());
+    return CODEC_ERROR_INVALID_DATA;
+  }
+  const int width = targetInfo.width;
+  const int height = targetInfo.height;
+  const auto sourceFormat = static_cast<AVPixelFormat>(mCacheFrame->format);
+  bool copied = false;
+  if (sourceFormat == AV_PIX_FMT_P010LE && frameType == PixelFormat::kFormatP010 &&
+      planeCount >= 2) {
+    copied = copyP010Frame(mCacheFrame.get(), planes, planeCount);
+  } else if (sourceFormat == AV_PIX_FMT_YUV420P10LE && frameType == PixelFormat::kFormatP010 &&
+             planeCount >= 2) {
+    copied = libyuv::I010ToP010(
       reinterpret_cast<const uint16_t*>(mCacheFrame->data[0]), mCacheFrame->linesize[0] / 2,
       reinterpret_cast<const uint16_t*>(mCacheFrame->data[1]), mCacheFrame->linesize[1] / 2,
       reinterpret_cast<const uint16_t*>(mCacheFrame->data[2]), mCacheFrame->linesize[2] / 2,
-      reinterpret_cast<uint16_t*>(buffer->mutableDataY()), buffer->strideY() / 2,
-      reinterpret_cast<uint16_t*>(buffer->mutableDataUV()), buffer->strideUV() / 2,
-      buffer->width(), buffer->height());
-  } else if (mCacheFrame->format == AV_PIX_FMT_NV12 &&
-             frameType == PixelFormat::kFormatNV12) {
-    auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
-    if (mCacheFrame->linesize[0] == buffer->strideY()) {
-      std::memcpy(buffer->mutableDataY(), mCacheFrame->data[0],
-          mCacheFrame->height * buffer->strideY());
-    } else {
-      uint8_t *dst = buffer->mutableDataY();
-      uint8_t *src = mCacheFrame->data[0];
-      for (int j = 0; j < mCacheFrame->height; j++) {
-        memcpy(dst, src, mCacheFrame->width);
-        src += mCacheFrame->linesize[0];
-        dst += buffer->strideY();
+      reinterpret_cast<uint16_t*>(planes[0].data), planes[0].rowBytes / 2,
+      reinterpret_cast<uint16_t*>(planes[1].data), planes[1].rowBytes / 2,
+      width, height) == 0;
+  } else if (sourceFormat == AV_PIX_FMT_NV12 && frameType == PixelFormat::kFormatNV12 &&
+             planeCount >= 2) {
+    const auto lumaBytes = std::min(static_cast<size_t>(width), static_cast<size_t>(planes[0].rowBytes));
+    const auto chromaBytes = std::min(static_cast<size_t>((width + 1) / 2) * 2,
+      static_cast<size_t>(planes[1].rowBytes));
+    const auto chromaRows = (height + 1) / 2;
+    copied = lumaBytes > 0 && chromaBytes > 0;
+    if (copied) {
+      for (int row = 0; row < height; ++row) {
+        std::memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+          mCacheFrame->data[0] + static_cast<ptrdiff_t>(row) * mCacheFrame->linesize[0],
+          lumaBytes);
+      }
+      for (int row = 0; row < chromaRows; ++row) {
+        std::memcpy(planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes,
+          mCacheFrame->data[1] + static_cast<ptrdiff_t>(row) * mCacheFrame->linesize[1],
+          chromaBytes);
       }
     }
-  } else if (mCacheFrame->format == AV_PIX_FMT_NV12 &&
-             frameType == PixelFormat::kFormatI420) {
-    auto buffer = (I420PixelBuffer *)(outputBuffer.get());
-    libyuv::NV12ToI420(mCacheFrame->data[0], mCacheFrame->linesize[0],
-        mCacheFrame->data[1], mCacheFrame->linesize[1],
-        buffer->mutableDataY(), buffer->strideY(),
-        buffer->mutableDataU(), buffer->strideU(),
-        buffer->mutableDataV(), buffer->strideV(),
-        buffer->width(), buffer->height());
-  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P &&
-             frameType == PixelFormat::kFormatNV12) {
-    auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
-    libyuv::I420ToNV12(mCacheFrame->data[0], mCacheFrame->linesize[0],
-        mCacheFrame->data[1], mCacheFrame->linesize[1],
-        mCacheFrame->data[2], mCacheFrame->linesize[2],
-        buffer->mutableDataY(), buffer->strideY(),
-        buffer->mutableDataUV(), buffer->strideUV(),
-        buffer->width(), buffer->height());
-  } else if (mCacheFrame->format == AV_PIX_FMT_YUV420P &&
-             frameType == PixelFormat::kFormatI420) {
-    auto buffer = (I420PixelBuffer *)(outputBuffer.get());
-    libyuv::I420Copy(mCacheFrame->data[0], mCacheFrame->linesize[0],
-        mCacheFrame->data[1], mCacheFrame->linesize[1],
-        mCacheFrame->data[2], mCacheFrame->linesize[2],
-        buffer->mutableDataY(), buffer->strideY(),
-        buffer->mutableDataU(), buffer->strideU(),
-        buffer->mutableDataV(), buffer->strideV(),
-        buffer->width(), buffer->height());
+  } else if (sourceFormat == AV_PIX_FMT_NV12 && frameType == PixelFormat::kFormatI420 &&
+             planeCount >= 3) {
+    copied = libyuv::NV12ToI420(mCacheFrame->data[0], mCacheFrame->linesize[0],
+      mCacheFrame->data[1], mCacheFrame->linesize[1], planes[0].data, planes[0].rowBytes,
+      planes[1].data, planes[1].rowBytes, planes[2].data, planes[2].rowBytes, width, height) == 0;
+  } else if (sourceFormat == AV_PIX_FMT_YUV420P && frameType == PixelFormat::kFormatNV12 &&
+             planeCount >= 2) {
+    copied = libyuv::I420ToNV12(mCacheFrame->data[0], mCacheFrame->linesize[0],
+      mCacheFrame->data[1], mCacheFrame->linesize[1], mCacheFrame->data[2],
+      mCacheFrame->linesize[2], planes[0].data, planes[0].rowBytes, planes[1].data,
+      planes[1].rowBytes, width, height) == 0;
+  } else if (sourceFormat == AV_PIX_FMT_YUV420P && frameType == PixelFormat::kFormatI420 &&
+             planeCount >= 3) {
+    copied = libyuv::I420Copy(mCacheFrame->data[0], mCacheFrame->linesize[0],
+      mCacheFrame->data[1], mCacheFrame->linesize[1], mCacheFrame->data[2],
+      mCacheFrame->linesize[2], planes[0].data, planes[0].rowBytes, planes[1].data,
+      planes[1].rowBytes, planes[2].data, planes[2].rowBytes, width, height) == 0;
   } else {
     const bool targetP010 = frameType == PixelFormat::kFormatP010;
     const AVPixelFormat targetFormat = targetP010 ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P;
     auto cacheFrame = av_frame_alloc();
-    cacheFrame->width = outputBuffer->width();
-    cacheFrame->height = outputBuffer->height();
+    if (cacheFrame == nullptr) {
+      av_frame_unref(mCacheFrame.get());
+      return CODEC_ERROR_INVALID_DATA;
+    }
+    cacheFrame->width = width;
+    cacheFrame->height = height;
     cacheFrame->format = targetFormat;
-    av_image_alloc(cacheFrame->data, cacheFrame->linesize, cacheFrame->width,
-        cacheFrame->height, targetFormat, 1);
+    if (av_image_alloc(cacheFrame->data, cacheFrame->linesize, width, height, targetFormat, 1) < 0) {
+      av_frame_free(&cacheFrame);
+      av_frame_unref(mCacheFrame.get());
+      return CODEC_ERROR_INVALID_DATA;
+    }
     if (pSwsContext == nullptr || mSwsSourceFormat != mCacheFrame->format ||
         mSwsSourceWidth != mCacheFrame->width || mSwsSourceHeight != mCacheFrame->height) {
       pSwsContext.reset(sws_getContext(mCacheFrame->width, mCacheFrame->height,
-          (AVPixelFormat)mCacheFrame->format, cacheFrame->width, cacheFrame->height,
+          static_cast<AVPixelFormat>(mCacheFrame->format), width, height,
           targetFormat, SWS_BICUBIC, nullptr, nullptr, nullptr));
       mSwsSourceFormat = mCacheFrame->format;
       mSwsSourceWidth = mCacheFrame->width;
@@ -741,33 +754,26 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
       av_frame_unref(mCacheFrame.get());
       return CODEC_ERROR_INVALID_DATA;
     }
-    sws_scale(pSwsContext.get(), mCacheFrame->data, mCacheFrame->linesize, 0,
-        cacheFrame->height, cacheFrame->data, cacheFrame->linesize);
+    sws_scale(pSwsContext.get(), mCacheFrame->data, mCacheFrame->linesize, 0, height,
+      cacheFrame->data, cacheFrame->linesize);
     if (targetP010) {
-      copyP010Frame(cacheFrame, static_cast<P010PixelBuffer*>(outputBuffer.get()));
-    } else if (frameType == PixelFormat::kFormatNV12) {
-      auto buffer = (NV12PixelBuffer *)(outputBuffer.get());
-      libyuv::I420ToNV12(cacheFrame->data[0], cacheFrame->linesize[0],
-          cacheFrame->data[1], cacheFrame->linesize[1],
-          cacheFrame->data[2], cacheFrame->linesize[2],
-          buffer->mutableDataY(), buffer->strideY(),
-          buffer->mutableDataUV(), buffer->strideUV(),
-          buffer->width(), buffer->height());
-    } else {
-      auto buffer = (I420PixelBuffer *)(outputBuffer.get());
-      libyuv::I420Copy(cacheFrame->data[0], cacheFrame->linesize[0],
-          cacheFrame->data[1], cacheFrame->linesize[1],
-          cacheFrame->data[2], cacheFrame->linesize[2],
-          buffer->mutableDataY(), buffer->strideY(),
-          buffer->mutableDataU(), buffer->strideU(),
-          buffer->mutableDataV(), buffer->strideV(),
-          buffer->width(), buffer->height());
+      copied = copyP010Frame(cacheFrame, planes, planeCount);
+    } else if (frameType == PixelFormat::kFormatNV12 && planeCount >= 2) {
+      copied = libyuv::I420ToNV12(cacheFrame->data[0], cacheFrame->linesize[0],
+        cacheFrame->data[1], cacheFrame->linesize[1], cacheFrame->data[2],
+        cacheFrame->linesize[2], planes[0].data, planes[0].rowBytes, planes[1].data,
+        planes[1].rowBytes, width, height) == 0;
+    } else if (planeCount >= 3) {
+      copied = libyuv::I420Copy(cacheFrame->data[0], cacheFrame->linesize[0],
+        cacheFrame->data[1], cacheFrame->linesize[1], cacheFrame->data[2],
+        cacheFrame->linesize[2], planes[0].data, planes[0].rowBytes, planes[1].data,
+        planes[1].rowBytes, planes[2].data, planes[2].rowBytes, width, height) == 0;
     }
     av_freep(&cacheFrame->data[0]);
     av_frame_free(&cacheFrame);
   }
   av_frame_unref(mCacheFrame.get());
-  return 0;
+  return copied ? 0 : CODEC_ERROR_INVALID_DATA;
 }
 
 void SimpleVideoDecoder::releaseCodecContext(AVCodecContext *context) {

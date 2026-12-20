@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022 The Coral Project
+ * Copyright (C) 2026 The Coral Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,484 +17,265 @@
 #ifndef CORAL_MEDIA_PIXEL_BUFFER_H
 #define CORAL_MEDIA_PIXEL_BUFFER_H
 
-#include <coral/media/Buffer.h>
+#include <coral/core/PixelBufferTypes.h>
 #include <coral/media/ColorInfo.h>
+#include <coral/media/Types.h>
 
-#include <cstddef>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace coral {
 
-class BgraPixelBuffer;
-class RgbaPixelBuffer;
-class I420PixelBuffer;
-class NV12PixelBuffer;
-class P010PixelBuffer;
 class PixelBuffer;
 class SurfaceFrameSource;
-
-#if defined(ANDROID) || defined(__ANDROID__)
-class MediaCodecBuffer;
-#endif
+using PixelBufferRef = std::shared_ptr<PixelBuffer>;
 
 /**
- * Base class for decoded frame buffers of different types of pixel format and storage.
+ * Handle-level flags of a PixelBuffer.
+ *
+ * These mirror AVBuffer::Flags so that a decoded frame can carry the stream decisions (discard,
+ * end of stream, key frame) without a separate sentinel pixel buffer. Values are bit-compatible
+ * with the legacy flags on purpose; new code should always use PixelBufferFlags.
  */
-class AVPixelBuffer : public AVFrameBuffer {
+enum class PixelBufferFlags : uint32_t {
+  None = 0,
+  KeyFrame = 1u << 0,
+  CodecConfig = 1u << 1,
+  EndOfStream = 1u << 2,
+  FirstSample = 1u << 27,
+  HasSupplementalData = 1u << 28,
+  LastSample = 1u << 29,
+  Discard = 1u << 30,
+};
+
+constexpr PixelBufferFlags operator|(const PixelBufferFlags a, const PixelBufferFlags b) {
+  return static_cast<PixelBufferFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
+constexpr PixelBufferFlags operator&(const PixelBufferFlags a, const PixelBufferFlags b) {
+  return static_cast<PixelBufferFlags>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
+}
+
+constexpr bool hasPixelBufferFlag(const PixelBufferFlags value, const PixelBufferFlags wanted) {
+  return (static_cast<uint32_t>(value) & static_cast<uint32_t>(wanted)) ==
+         static_cast<uint32_t>(wanted);
+}
+
+/** Backend-neutral metadata of one PixelBuffer. */
+struct PixelBufferInfo {
+  int width = 0;
+  int height = 0;
+  PixelFormat format = PixelFormat::kFormatInvalid;
+  PixelBufferStorageType storage = PixelBufferStorageType::Cpu;
+  PixelBufferStorageCapability capabilities = PixelBufferStorageCapability::CpuRead;
+  ColorInfo color;
+  int rotationDegrees = 0;
+  int64_t timeUs = 0;
+  int64_t durationUs = 0;
+  PixelBufferFlags flags = PixelBufferFlags::None;
+  /** Number of decoded output buffers skipped immediately before this frame. */
+  int skippedOutputBufferCount = 0;
+};
+
+/** A CPU mapping of one plane while a PixelBuffer is locked. */
+struct PixelBufferPlane {
+  uint8_t* data = nullptr;
+  int rowBytes = 0;
+  int width = 0;
+  int height = 0;
+};
+
+/** The layout of one plane passed to the parameterised CPU storage. */
+struct PixelBufferPlaneLayout {
+  int rowBytes = 0;
+  int width = 0;
+  int height = 0;
+};
+
+enum class PixelBufferLockMode : uint8_t {
+  Read,
+  Write,
+  ReadWrite,
+};
+
+/**
+ * The storage of a PixelBuffer.
+ *
+ * A CPU storage locks its planes; a platform storage imports a native texture/buffer into the effect
+ * backend and reports the operation through a SyncToken in a later phase. The handle never exposes a
+ * platform type in this interface.
+ */
+class PixelBufferStorage {
 public:
-  static std::shared_ptr<AVPixelBuffer> newFlagsOnlyInstance();
+  virtual ~PixelBufferStorage() = default;
 
-  ~AVPixelBuffer() override;
+  [[nodiscard]] virtual const PixelBufferInfo& info() const = 0;
 
-  /**
-   * This function specifies in what pixel format the data is stored in.
-   */
-  [[nodiscard]] virtual PixelFormat getFormat() const = 0;
-
-  /**
-   * Returns the width of the frame in pixels.
-   */
-  [[nodiscard]] virtual int width() const = 0;
+  /** Locks CPU-readable/writeable planes. A texture storage returns false. */
+  virtual bool lock(PixelBufferLockMode mode, PixelBufferPlane* planes, uint32_t* planeCount) = 0;
+  virtual void unlock() = 0;
 
   /**
-   * Returns the height of the frame in pixels.
+   * Returns an opaque native handle. `kind` is a platform-defined value owned by the platform layer;
+   * the generic media layer only forwards it.
    */
-  [[nodiscard]] virtual int height() const = 0;
-
-  /**
-   * The consumer of the surface this frame was rendered into, or null for a frame that holds its pixels.
-   *
-   * A decoder that draws into a surface returns buffers that name a queued frame rather than carrying pixels:
-   * whoever converts the frame has to ask the surface for it, and this is how it knows which surface.
-   */
-  [[nodiscard]] virtual std::shared_ptr<SurfaceFrameSource> getSurfaceFrameSource() {
-    return nullptr;
+  virtual bool nativeHandle(PixelBufferNativeHandleKind kind, void** handle,
+    uint32_t* subresource) const {
+    static_cast<void>(kind);
+    static_cast<void>(handle);
+    static_cast<void>(subresource);
+    return false;
   }
 
+  /** Gives the storage back to its producer, if the producer has a recycle callback. */
+  virtual void release() {
+  }
+
+  /** Acquires the backend's cross-API keyed mutex, if the storage has one. */
+  virtual bool acquireKeyedMutex(uint64_t key, uint32_t timeoutMilliseconds) {
+    static_cast<void>(key);
+    static_cast<void>(timeoutMilliseconds);
+    return false;
+  }
+
+  virtual void releaseKeyedMutex(uint64_t key) {
+    static_cast<void>(key);
+  }
+};
+
+/**
+ * A reference-counted pixel buffer handle.
+ *
+ * This is the CVPixelBuffer-shaped object: callers pass the handle, not a concrete I420/NV12/texture
+ * class. The storage behind it may be CPU memory, a D3D11/Metal/GL texture or a native surface buffer.
+ */
+class PixelBuffer final : public std::enable_shared_from_this<PixelBuffer> {
+public:
+  static PixelBufferRef create(std::shared_ptr<PixelBufferStorage> storage);
+
   /**
-   * The enum for clockwise rotation
+   * Allocates CPU storage with the tight row layout of @p format.
+   *
+   * Returns null for a non-CPU format (Surface) or for non-positive dimensions.
    */
-  enum class Rotation : uint8_t {
-    kRotation_0,
-    kRotation_90,
-    kRotation_180,
-    kRotation_270,
+  static PixelBufferRef createCpu(PixelFormat format, int width, int height);
+
+  /** Allocates CPU storage with an explicit layout of one entry per plane. */
+  static PixelBufferRef
+  createCpu(PixelFormat format, int width, int height, const std::vector<PixelBufferPlaneLayout>& planes);
+
+  /**
+   * Creates a zero-size handle which carries only handle-level state, such as the end-of-stream
+   * flag. Its storage exposes no pixels and no capabilities.
+   */
+  static PixelBufferRef createFlagsOnly();
+
+  ~PixelBuffer();
+
+  PixelBuffer(const PixelBuffer&) = delete;
+  PixelBuffer& operator=(const PixelBuffer&) = delete;
+
+  [[nodiscard]] const PixelBufferInfo& info() const;
+  [[nodiscard]] const std::shared_ptr<PixelBufferStorage>& storage() const;
+
+  /**
+   * Creates another handle over the same storage with a copy of this handle's metadata.
+   *
+   * The pixels are shared without a copy; a consumer that needs a different time, color or flag
+   * set (for example a writer shifting the timeline) modifies its own handle.
+   */
+  [[nodiscard]] PixelBufferRef cloneHandle() const;
+  /** A shared owner of this handle; used by adapters that must keep the frame alive. */
+  [[nodiscard]] PixelBufferRef sharedFromThis() const {
+    return std::const_pointer_cast<PixelBuffer>(shared_from_this());
+  }
+
+  [[nodiscard]] int width() const;
+  [[nodiscard]] int height() const;
+  [[nodiscard]] PixelFormat format() const;
+  [[nodiscard]] int64_t timeUs() const;
+  [[nodiscard]] int64_t durationUs() const;
+
+  /**
+   * Handle-level metadata setters.
+   *
+   * A frame is published to its consumers before they read it; the metadata of a published handle
+   * is not mutated concurrently with those readers. To change it for a new consumer, clone the
+   * handle first (the storage is shared, the metadata is not).
+   */
+  void setTimeUs(int64_t timeUs);
+  void setDurationUs(int64_t durationUs);
+  void setColorInfo(const ColorInfo& color);
+  void setRotationDegrees(int rotationDegrees);
+  void setFlags(PixelBufferFlags flags);
+  void addFlag(PixelBufferFlags flag);
+  void setSkippedOutputBufferCount(int count);
+
+  [[nodiscard]] PixelBufferFlags flags() const;
+  [[nodiscard]] bool hasFlag(PixelBufferFlags flag) const;
+  [[nodiscard]] bool isEndOfStream() const;
+  [[nodiscard]] bool isDiscard() const;
+  [[nodiscard]] bool isKeyFrame() const;
+  [[nodiscard]] bool isFirstSample() const;
+  [[nodiscard]] bool isLastSample() const;
+  [[nodiscard]] bool isCodecConfig() const;
+  [[nodiscard]] bool hasSupplementalData() const;
+  [[nodiscard]] int skippedOutputBufferCount() const;
+
+  /**
+   * An opaque ownership token kept alive for as long as this handle is alive.
+   *
+   * A decoder hands its frames a token that owns the decoder: a frame that outlives a decoder reset
+   * keeps the decoder and its buffer pool alive until the frame is released. This is the frame-side
+   * half of the decoder lease; it does not affect the pixels or the storage type.
+   */
+  void setKeepAlive(std::shared_ptr<void> keepAlive);
+  [[nodiscard]] const std::shared_ptr<void>& keepAlive() const;
+
+  /**
+   * Attaches the surface queue a decoder-rendered frame must be taken from, for the Android
+   * surface-output path. The pixels stay in the surface queue; this handle carries the link to it.
+   */
+  void setSurfaceFrameSource(std::shared_ptr<SurfaceFrameSource> source);
+  [[nodiscard]] const std::shared_ptr<SurfaceFrameSource>& surfaceFrameSource() const;
+
+  bool lock(PixelBufferLockMode mode, PixelBufferPlane* planes, uint32_t* planeCount);
+  void unlock();
+  bool nativeHandle(PixelBufferNativeHandleKind kind, void** handle, uint32_t* subresource) const;
+  bool acquireKeyedMutex(uint64_t key, uint32_t timeoutMilliseconds);
+  void releaseKeyedMutex(uint64_t key);
+
+private:
+  /**
+   * Calls the storage's release hook once, when the last PixelBuffer handle that shares it is gone.
+   *
+   * The storage itself may still outlive that moment when a caller holds another shared_ptr to it,
+   * which is why the hook is tied to the handles rather than to the storage object.
+   */
+  struct StorageRelease final {
+    explicit StorageRelease(std::shared_ptr<PixelBufferStorage> value)
+      : storage(std::move(value)) {
+    }
+
+    ~StorageRelease();
+    /** Calls the storage hook once, when the last handle sharing it ends. */
+    void release();
+    std::shared_ptr<PixelBufferStorage> storage;
+    std::atomic_bool released{ false };
   };
 
-  /**
-   * Returns the rotation of the PixelBuffer
-   */
-  [[nodiscard]] Rotation getRotation() const {
-    return mRotation;
-  }
-
-  /**
-   * Sets a new rotation of the PixelBuffer
-   */
-  void setRotation(const Rotation& newRotation) {
-    mRotation = newRotation;
-  }
-
-  [[nodiscard]] const ColorInfo& getColorInfo() const {
-    return mColorInfo;
-  }
-
-  void setColorInfo(const ColorInfo& colorInfo) {
-    mColorInfo = colorInfo;
-  }
-
-  [[nodiscard]] MediaType getMediaType() const override {
-    return MediaType::kMediaTypeVideo;
-  }
-
-  /**
-   * Ensures that data is large enough to accommodate a write of a
-   * given length at its current position.
-   *
-   * @param length    The length of the write that must be accommodated, in bytes.
-   */
-  virtual void ensureSpaceForWrite(size_t length) {
-  }
-
-  virtual std::shared_ptr<I420PixelBuffer> asI420PixelBuffer() { return nullptr; }
-
-  virtual std::shared_ptr<BgraPixelBuffer> asBgraPixelBuffer() { return nullptr; }
-
-  /**
-   * Returns the backend-neutral PixelBuffer handle for this frame, or null when the frame has no such
-   * handle yet. A decoder implements this without changing its inherited AVPixelBuffer API.
-   */
-  virtual std::shared_ptr<PixelBuffer> asPixelBufferHandle() { return nullptr; }
-
-  virtual std::shared_ptr<NV12PixelBuffer> asNV12PixelBuffer() { return nullptr; }
-
-  virtual std::shared_ptr<P010PixelBuffer> asP010PixelBuffer() { return nullptr; }
-
-#if defined(ANDROID) || defined(__ANDROID__)
-  virtual std::shared_ptr<MediaCodecBuffer> asMediaCodecBuffer() { return nullptr; }
-#endif
-
-protected:
-  Rotation mRotation = Rotation::kRotation_0;
-  ColorInfo mColorInfo;
-};
-
-/**
- * The video frame buffer with packed BGRA_8888 pixels in CPU memory.
- *
- * <p>This is the layout thumbnail providers and image pipelines produce. It is a plain
- * AVPixelBuffer, so `PixelBuffer::fromAVPixelBuffer` can expose it through the backend-neutral
- * handle without a copy.
- */
-class BgraPixelBuffer final : public AVPixelBuffer,
-                              public std::enable_shared_from_this<BgraPixelBuffer> {
-public:
-  BgraPixelBuffer(const int width, const int height)
-      : mWidth(width), mHeight(height), mData(static_cast<size_t>(width) * height * 4) {
-    mColorInfo.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
-    mColorInfo.colorRange = ColorInfo::RangeType::kRangeLimited;
-    mColorInfo.colorTransfer = ColorInfo::TransferType::kTransferSDR;
-  }
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatBGRA;
-  }
-
-  [[nodiscard]] int width() const override {
-    return mWidth;
-  }
-
-  [[nodiscard]] int height() const override {
-    return mHeight;
-  }
-
-  [[nodiscard]] uint8_t* data() noexcept {
-    return mData.data();
-  }
-
-  [[nodiscard]] const uint8_t* data() const noexcept {
-    return mData.data();
-  }
-
-  [[nodiscard]] size_t size() const noexcept {
-    return mData.size();
-  }
-
-  void release() override {
-  }
-
-  std::shared_ptr<BgraPixelBuffer> asBgraPixelBuffer() override {
-    return shared_from_this();
-  }
-
-private:
-  int mWidth;
-  int mHeight;
-  std::vector<uint8_t> mData;
-};
-
-/** A packed RGBA8 pixel buffer whose byte order is R, G, B, A. */
-class RgbaPixelBuffer final : public AVPixelBuffer,
-                              public std::enable_shared_from_this<RgbaPixelBuffer> {
-public:
-  RgbaPixelBuffer(const int width, const int height)
-      : mWidth(width), mHeight(height), mData(static_cast<size_t>(width) * height * 4) {
-    mColorInfo.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
-    mColorInfo.colorRange = ColorInfo::RangeType::kRangeLimited;
-    mColorInfo.colorTransfer = ColorInfo::TransferType::kTransferSDR;
-  }
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatRGBA;
-  }
-  [[nodiscard]] int width() const override { return mWidth; }
-  [[nodiscard]] int height() const override { return mHeight; }
-  [[nodiscard]] uint8_t* data() noexcept { return mData.data(); }
-  [[nodiscard]] const uint8_t* data() const noexcept { return mData.data(); }
-  [[nodiscard]] size_t size() const noexcept { return mData.size(); }
-  void release() override {}
-private:
-  int mWidth;
-  int mHeight;
-  std::vector<uint8_t> mData;
-};
-
-/**
- * The video frame buffer with pixel format i420.
- */
-class I420PixelBuffer final : public AVPixelBuffer,
-                              public std::enable_shared_from_this<I420PixelBuffer> {
-private:
-  Owner<AVPixelBuffer>* owner;
-  const int mWidth;
-  const int mHeight;
-  const int mStrideY;
-  const int mStrideU;
-  const int mStrideV;
-  const int mSize;
-  std::unique_ptr<uint8_t[]> mData;
-
-public:
-  explicit I420PixelBuffer(const int width, const int height) noexcept
-    : I420PixelBuffer(width, height, width, (width + 1) / 2, (width + 1) / 2) {
-  }
-
-  explicit I420PixelBuffer(Owner<AVPixelBuffer>* owner, const int width, const int height) noexcept
-    : I420PixelBuffer(owner, width, height, width, (width + 1) / 2, (width + 1) / 2) {
-  }
-
-  explicit I420PixelBuffer(const int width,
-    const int height,
-    const int strideY,
-    const int strideU,
-    const int strideV) noexcept
-    : I420PixelBuffer(nullptr, width, height, strideY, strideU, strideV) {
-  }
-
-  explicit I420PixelBuffer(Owner<AVPixelBuffer>* owner,
-    int width,
-    int height,
-    int strideY,
-    int strideU,
-    int strideV) noexcept;
-
-  ~I420PixelBuffer() override;
-
-  PixelFormat getFormat() const override {
-    return PixelFormat::kFormatI420;
-  }
-
-  int chromaWidth() const { return (width() + 1) / 2; }
-
-  int chromaHeight() const { return (height() + 1) / 2; }
-
-  [[nodiscard]] int width() const override { return mWidth; }
-
-  [[nodiscard]] int height() const override { return mHeight; }
-
-  [[nodiscard]] size_t size() const { return mSize; }
-
-  [[nodiscard]] const uint8_t* getData() const { return mData.get(); }
-
-  [[nodiscard]] int strideY() const { return mStrideY; }
-
-  [[nodiscard]] int strideU() const { return mStrideU; }
-
-  [[nodiscard]] int strideV() const { return mStrideV; }
-
-  [[nodiscard]] const uint8_t* dataY() const { return mData.get(); }
-
-  [[nodiscard]] const uint8_t* dataU() const {
-    return mData.get() + strideY() * height();
-  }
-
-  [[nodiscard]] const uint8_t* dataV() const {
-    return mData.get() + strideY() * height() + strideU() * (int) ((height() + 1) / 2);
-  }
-
-  uint8_t* mutableDataY() const noexcept { return const_cast<uint8_t*>(dataY()); }
-
-  uint8_t* mutableDataU() const noexcept { return const_cast<uint8_t*>(dataU()); }
-
-  uint8_t* mutableDataV() const noexcept { return const_cast<uint8_t*>(dataV()); }
-
-  void release() override {
-    if (owner) {
-      owner->recycleBuffer(shared_from_this());
-    }
-  }
-
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
-    return shared_from_this();
-  }
-
-  std::shared_ptr<I420PixelBuffer> asI420PixelBuffer() override {
-    return shared_from_this();
-  }
-
-private:
-  static int I420DataSize(int height, int stride_y, int stride_u, int stride_v) {
-    return stride_y * height + (stride_u + stride_v) * (int) ((height + 1) / 2);
-  }
-};
-
-/**
- * The video frame buffer with pixel format nv12.
- */
-class NV12PixelBuffer final : public AVPixelBuffer,
-                              public std::enable_shared_from_this<NV12PixelBuffer> {
-private:
-  Owner<AVPixelBuffer>* owner;
-  const int width_;
-  const int height_;
-  const int stride_y_;
-  const int stride_uv_;
-  const int mSize;
-  std::unique_ptr<uint8_t[]> mData;
-
-public:
-  explicit NV12PixelBuffer(int width, int height) noexcept
-    : NV12PixelBuffer(width, height, width, width + width % 2) {
-  }
-
-  explicit NV12PixelBuffer(Owner<AVPixelBuffer>* owner, int width, int height) noexcept
-    : NV12PixelBuffer(owner, width, height, width, width + width % 2) {
-  }
-
-  explicit NV12PixelBuffer(int width, int height, int strideY, int strideUV) noexcept
-    : NV12PixelBuffer(nullptr, width, height, strideY, strideUV) {
-  }
-
-  explicit NV12PixelBuffer(Owner<AVPixelBuffer>* owner,
-    int width,
-    int height,
-    int strideY,
-    int strideUV) noexcept;
-
-  ~NV12PixelBuffer() override;
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatNV12;
-  }
-
-  int chromaWidth() const { return (width() + 1) / 2; }
-
-  int chromaHeight() const { return (height() + 1) / 2; }
-
-  [[nodiscard]] int width() const override { return width_; }
-
-  [[nodiscard]] int height() const override { return height_; }
-
-  [[nodiscard]] size_t size() const { return mSize; }
-
-  [[nodiscard]] const uint8_t* getData() const { return mData.get(); }
-
-  [[nodiscard]] int strideY() const { return stride_y_; }
-
-  [[nodiscard]] int strideUV() const { return stride_uv_; }
-
-  [[nodiscard]] const uint8_t* dataY() const { return mData.get(); }
-
-  [[nodiscard]] const uint8_t* dataUV() const { return mData.get() + UVOffset(); }
-
-  uint8_t* mutableDataY() const {
-    return const_cast<uint8_t*>(dataY());
-  }
-
-  uint8_t* mutableDataUV() const {
-    return const_cast<uint8_t*>(dataUV());
-  }
-
-  void release() override {
-    if (owner) {
-      owner->recycleBuffer(shared_from_this());
-    }
-  }
-
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
-    return shared_from_this();
-  }
-
-  std::shared_ptr<NV12PixelBuffer> asNV12PixelBuffer() override {
-    return shared_from_this();
-  }
-
-private:
-  [[nodiscard]] size_t UVOffset() const { return stride_y_ * height_; }
-
-  static int NV12DataSize(const int height, const int stride_y, const int stride_uv) {
-    return stride_y * height + stride_uv * ((height + 1) / 2);
-  }
-};
-
-/**
- * The video frame buffer with pixel format p010.
- *
- * The luma plane holds one 16-bit word per pixel and the chroma plane interleaves U and V
- * 16-bit words, each storing a 10-bit code in its high bits. Strides are in bytes.
- */
-class P010PixelBuffer final : public AVPixelBuffer,
-                              public std::enable_shared_from_this<P010PixelBuffer> {
-private:
-  Owner<AVPixelBuffer>* owner;
-  const int mWidth;
-  const int mHeight;
-  const int mStrideY;
-  const int mStrideUV;
-  const int mSize;
-  std::unique_ptr<uint8_t[]> mData;
-
-public:
-  explicit P010PixelBuffer(const int width, const int height) noexcept
-    : P010PixelBuffer(width, height, width * 2, ((width + 1) / 2) * 4) {
-  }
-
-  explicit P010PixelBuffer(Owner<AVPixelBuffer>* owner, const int width, const int height) noexcept
-    : P010PixelBuffer(owner, width, height, width * 2, ((width + 1) / 2) * 4) {
-  }
-
-  explicit P010PixelBuffer(const int width,
-    const int height,
-    const int strideY,
-    const int strideUV) noexcept
-    : P010PixelBuffer(nullptr, width, height, strideY, strideUV) {
-  }
-
-  explicit P010PixelBuffer(Owner<AVPixelBuffer>* owner,
-    int width,
-    int height,
-    int strideY,
-    int strideUV) noexcept;
-
-  ~P010PixelBuffer() override;
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatP010;
-  }
-
-  int chromaWidth() const { return (width() + 1) / 2; }
-
-  int chromaHeight() const { return (height() + 1) / 2; }
-
-  [[nodiscard]] int width() const override { return mWidth; }
-
-  [[nodiscard]] int height() const override { return mHeight; }
-
-  [[nodiscard]] size_t size() const { return static_cast<size_t>(mSize); }
-
-  [[nodiscard]] const uint8_t* getData() const { return mData.get(); }
-
-  [[nodiscard]] int strideY() const { return mStrideY; }
-
-  [[nodiscard]] int strideUV() const { return mStrideUV; }
-
-  [[nodiscard]] const uint8_t* dataY() const { return mData.get(); }
-
-  [[nodiscard]] const uint8_t* dataUV() const { return mData.get() + mStrideY * mHeight; }
-
-  uint8_t* mutableDataY() const noexcept { return const_cast<uint8_t*>(dataY()); }
-
-  uint8_t* mutableDataUV() const noexcept { return const_cast<uint8_t*>(dataUV()); }
-
-  void release() override {
-    if (owner) {
-      owner->recycleBuffer(shared_from_this());
-    }
-  }
-
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
-    return shared_from_this();
-  }
-
-  std::shared_ptr<P010PixelBuffer> asP010PixelBuffer() override {
-    return shared_from_this();
-  }
-
-private:
-  static int P010DataSize(const int height, const int strideY, const int strideUV) {
-    return strideY * height + strideUV * ((height + 1) / 2);
-  }
+  explicit PixelBuffer(std::shared_ptr<PixelBufferStorage> storage,
+    std::shared_ptr<StorageRelease> release = nullptr);
+
+  std::shared_ptr<PixelBufferStorage> mStorage;
+  /** The layout snapshot from create() plus this handle's own metadata. */
+  PixelBufferInfo mInfo;
+  std::shared_ptr<void> mKeepAlive;
+  std::shared_ptr<SurfaceFrameSource> mSurfaceFrameSource;
+  /** Destroyed before mStorage, so the release hook still sees a live storage object. */
+  std::shared_ptr<StorageRelease> mReleaseGuard;
 };
 
 } // namespace coral

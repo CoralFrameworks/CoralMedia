@@ -38,14 +38,12 @@
 
 namespace coral {
 
-class HardwarePixelBuffer;
-
 /**
  * The implementation of the VideoEncoder based on an Apple VideoToolbox compression session.
  *
- * The encoder takes its frames through {@link queueInputBuffer} in the NV12 pixel format. A
- * {@link HardwarePixelBuffer} whose texture is a `CVPixelBuffer` is encoded in place -- the session
- * reads the `IOSurface` the GPU wrote -- and every other frame is copied into a pixel buffer first.
+ * The encoder takes its frames through {@link queueInputBuffer}. A PixelBuffer with an IOSurface is
+ * encoded in place -- the session reads the surface the GPU wrote, wrapped in a CVPixelBufferRef at
+ * this VideoToolbox boundary -- and every CPU frame is copied into a pixel buffer first.
  *
  * The compressed packets are length prefixed NAL units (AVCC) in decode order: the session is asked
  * for no frame reordering, so the order the encoder emits is the order the muxer writes.
@@ -70,9 +68,9 @@ public:
 
   void release() override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueInputBuffer() override;
 
-  void queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) override;
+  void queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) override;
 
   std::shared_ptr<AVPacketBuffer> dequeueOutputBuffer() override;
 
@@ -124,24 +122,15 @@ private:
    * This is the zero-copy path: the decoder or camera which produced the frame wrote an `IOSurface`
    * the compressor reads directly, so neither the luma nor the chroma plane reaches the CPU.
    */
-  CVPixelBufferRef retainHardwareFrame(const std::shared_ptr<HardwarePixelBuffer>& hardware);
+  CVPixelBufferRef retainHardwareFrame(const std::shared_ptr<PixelBuffer>& frame);
 
   /** Allocates an NV12, P010 or BGRA pixel buffer of the configured size. */
   CVPixelBufferRef createPixelBuffer() const;
 
-  /** Copies an NV12, I420 or P010 frame into a pixel buffer; null when the frame is none of them. */
-  CVPixelBufferRef copyFrameToPixelBuffer(const std::shared_ptr<AVPixelBuffer>& frame);
+  /** Copies a CPU NV12, I420, P010, BGRA or RGBA frame into a pixel buffer; null on failure. */
+  CVPixelBufferRef copyFrameToPixelBuffer(const std::shared_ptr<PixelBuffer>& frame);
 
-  bool copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& frame, CVPixelBufferRef destination);
-
-  bool copyNV12Planes(const NV12PixelBuffer& source, uint8_t* luma, size_t lumaStride,
-    uint8_t* chroma, size_t chromaStride) const;
-
-  bool copyI420Planes(const I420PixelBuffer& source, uint8_t* luma, size_t lumaStride,
-    uint8_t* chroma, size_t chromaStride) const;
-
-  bool copyP010Planes(const P010PixelBuffer& source, uint8_t* luma, size_t lumaStride,
-    uint8_t* chroma, size_t chromaStride) const;
+  bool copyFramePlanes(const std::shared_ptr<PixelBuffer>& frame, CVPixelBufferRef destination);
 
   /** Pops the oldest encoded packet into the reusable packet buffer, or returns null. */
   std::shared_ptr<AVPacketBuffer> takePendingPacket();
@@ -181,8 +170,8 @@ private:
   /** The color space of the frames which are encoded, which the output format inherits. */
   ColorInfo mOutputColorInfo;
 
-  /** The frame the caller fills, in the NV12 pixel format the session takes. */
-  std::shared_ptr<AVPixelBuffer> mInputBuffer;
+  /** The CPU frame the caller fills, in the pixel format the session takes. */
+  std::shared_ptr<PixelBuffer> mInputBuffer;
 
   std::shared_ptr<AVPacketBuffer> mPacketBuffer;
 

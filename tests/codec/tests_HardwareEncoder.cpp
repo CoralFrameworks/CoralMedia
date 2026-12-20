@@ -20,6 +20,7 @@
 
 #include <coral/codec/HardwareVideo.h>
 #include <coral/codec/MediaCodec.h>
+#include <coral/media/PixelBufferD3D11.h>
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -30,58 +31,10 @@ using namespace coral;
 
 namespace {
 
-/** A minimal HardwarePixelBuffer backed by a D3D11 NV12 texture. */
-class TestHardwarePixelBuffer final : public HardwarePixelBuffer,
-                                      public std::enable_shared_from_this<TestHardwarePixelBuffer> {
-public:
-  TestHardwarePixelBuffer(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, const int width,
-      const int height)
-    : mTexture(std::move(texture)),
-      mWidth(width),
-      mHeight(height) {
-  }
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatNV12;
-  }
-
-  [[nodiscard]] int width() const override {
-    return mWidth;
-  }
-
-  [[nodiscard]] int height() const override {
-    return mHeight;
-  }
-
-  [[nodiscard]] void* getNativeTexture() const override {
-    return const_cast<ID3D11Texture2D*>(mTexture.Get());
-  }
-
-  [[nodiscard]] uint32_t getSubresource() const override {
-    return 0;
-  }
-
-  [[nodiscard]] TextureFormat getTextureFormat() const override {
-    return TextureFormat::kNv12;
-  }
-
-  void release() override {
-  }
-
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
-    return shared_from_this();
-  }
-
-private:
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> mTexture;
-  int mWidth = 0;
-  int mHeight = 0;
-};
-
 /** An encoder whose input is a GPU texture, used to exercise the hardware input contract. */
 class TestHardwareVideoEncoder final : public VideoEncoder {
 public:
-  TestHardwareVideoEncoder(std::shared_ptr<TestHardwarePixelBuffer> input, const int width,
+  TestHardwareVideoEncoder(std::shared_ptr<PixelBuffer> input, const int width,
       const int height)
     : mInput(std::move(input)),
       mWidth(width),
@@ -109,11 +62,11 @@ public:
     mInput.reset();
   }
 
-  std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override {
+  std::shared_ptr<PixelBuffer> dequeueInputBuffer() override {
     return mStarted ? mInput : nullptr;
   }
 
-  void queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) override {
+  void queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) override {
     mQueued = std::move(inputBuffer);
     mQueuedTimeUs = mQueued != nullptr ? mQueued->timeUs() : 0;
   }
@@ -156,8 +109,8 @@ public:
   }
 
 private:
-  std::shared_ptr<TestHardwarePixelBuffer> mInput;
-  std::shared_ptr<AVPixelBuffer> mQueued;
+  std::shared_ptr<PixelBuffer> mInput;
+  std::shared_ptr<PixelBuffer> mQueued;
   std::shared_ptr<MediaFormat> mFormat;
   int mWidth = 0;
   int mHeight = 0;
@@ -167,7 +120,7 @@ private:
 
 } // namespace anonymous
 
-TEST(CodecHardwareEncoderTest, DequeuesAHardwarePixelBufferInput) {
+TEST(CodecHardwareEncoderTest, DequeuesAD3D11PixelBufferInput) {
   Microsoft::WRL::ComPtr<ID3D11Device> device;
   Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
   D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -188,7 +141,8 @@ TEST(CodecHardwareEncoderTest, DequeuesAHardwarePixelBufferInput) {
   Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
   ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
 
-  auto input = std::make_shared<TestHardwarePixelBuffer>(texture, 64, 64);
+  auto input = createD3D11PixelBuffer(texture.Get(), 64, 64, PixelFormat::kFormatNV12);
+  ASSERT_NE(input, nullptr);
   auto encoder = std::make_shared<TestHardwareVideoEncoder>(input, 64, 64);
   auto format = MediaFormat::CreateVideoFormat("video/avc", 64, 64);
   ASSERT_TRUE(encoder->configure(format, nullptr));
@@ -196,14 +150,16 @@ TEST(CodecHardwareEncoderTest, DequeuesAHardwarePixelBufferInput) {
 
   auto buffer = encoder->dequeueInputBuffer();
   ASSERT_NE(buffer, nullptr);
-  auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(buffer);
-  ASSERT_NE(hardware, nullptr);
-  EXPECT_EQ(hardware->getNativeTexture(), texture.Get());
-  EXPECT_EQ(hardware->getTextureFormat(), HardwarePixelBuffer::TextureFormat::kNv12);
-  EXPECT_EQ(hardware->width(), 64);
-  EXPECT_EQ(hardware->height(), 64);
+  void* nativeHandle = nullptr;
+  uint32_t subresource = 0;
+  ASSERT_TRUE(buffer->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &nativeHandle,
+    &subresource));
+  EXPECT_EQ(nativeHandle, texture.Get());
+  EXPECT_EQ(buffer->format(), PixelFormat::kFormatNV12);
+  EXPECT_EQ(buffer->width(), 64);
+  EXPECT_EQ(buffer->height(), 64);
 
-  buffer->timeUs(1234);
+  buffer->setTimeUs(1234);
   encoder->queueInputBuffer(buffer);
   EXPECT_TRUE(encoder->queued());
   EXPECT_EQ(encoder->queuedTimeUs(), 1234);

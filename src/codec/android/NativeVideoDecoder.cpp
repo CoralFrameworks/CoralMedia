@@ -19,6 +19,9 @@
 #include "MediaCodecUtils.h"
 
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/Utilities.h>
 
 #include <minilog/log.h>
@@ -30,6 +33,7 @@
 #include <atomic>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace coral {
 
@@ -46,8 +50,8 @@ NativeVideoDecoder::NativeVideoDecoder()
 }
 
 NativeVideoDecoder::~NativeVideoDecoder() {
+  release();
   mNativeWindow.reset();
-  decoder.reset();
 }
 
 bool NativeVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
@@ -106,6 +110,9 @@ bool NativeVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
     mSurfaceFrames = surface->getFrameSource();
   }
 
+  if (mSurfaceOutputTarget != nullptr) {
+    mSurfaceOutputTarget->clear();
+  }
   decoder = std::unique_ptr<AMediaCodec, AMediaCodecDeleter>(
     AMediaCodec_createDecoderByType(mimeType.c_str()));
   if (decoder == nullptr) {
@@ -135,6 +142,12 @@ bool NativeVideoDecoder::configure(const std::shared_ptr<MediaFormat>& format,
     return false;
   }
 
+  mSurfaceOutputTarget = std::make_shared<MediaCodecSurfaceOutputTarget>();
+  mSurfaceOutputTarget->setRelease([this](const int index, const bool render) {
+    if (decoder != nullptr) {
+      AMediaCodec_releaseOutputBuffer(decoder.get(), index, render);
+    }
+  });
   mInputIndex = INDEX_UNSET;
   mInputEof = false;
   mOutputEof = false;
@@ -172,18 +185,15 @@ void NativeVideoDecoder::flush() {
 }
 
 void NativeVideoDecoder::release() {
+  if (mSurfaceOutputTarget != nullptr) {
+    mSurfaceOutputTarget->clear();
+  }
   decoder.reset();
   codecFormat.reset();
   mInputEof = true;
   mOutputEof = true;
   mInputIndex = INDEX_UNSET;
   dequeuedInputBuffer = nullptr;
-  {
-    std::unique_lock<std::mutex> lock(pending_lock_);
-    while (!availableOutputBuffers.empty()) {
-      availableOutputBuffers.pop_front();
-    }
-  }
 }
 
 std::shared_ptr<AVPacketBuffer> NativeVideoDecoder::dequeueInputBuffer() {
@@ -229,16 +239,17 @@ void NativeVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> buffer
   dequeuedInputBuffer = nullptr;
 }
 
-std::shared_ptr<AVPixelBuffer> NativeVideoDecoder::dequeueOutputBuffer() {
-  std::shared_ptr<AVPixelBuffer> outputBuffer = nullptr;
+std::shared_ptr<PixelBuffer> NativeVideoDecoder::dequeueOutputBuffer() {
+  std::shared_ptr<PixelBuffer> outputBuffer;
   if (!decoder) {
     return nullptr;
   }
 
   if (mOutputEof) {
-    outputBuffer = dequeueAvailableOutputBuffer(PixelFormat::kFormatSurface);
-    outputBuffer->clear();
-    outputBuffer->setFlags(AVBufferFlags::kEndOfStream);
+    outputBuffer = PixelBuffer::createFlagsOnly();
+    if (outputBuffer != nullptr) {
+      outputBuffer->setFlags(PixelBufferFlags::EndOfStream);
+    }
     return outputBuffer;
   }
 
@@ -261,9 +272,10 @@ std::shared_ptr<AVPixelBuffer> NativeVideoDecoder::dequeueOutputBuffer() {
     if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
       mOutputEof = true;
       AMediaCodec_releaseOutputBuffer(decoder.get(), outputIndex, false);
-      outputBuffer = dequeueAvailableOutputBuffer(PixelFormat::kFormatSurface);
-      outputBuffer->clear();
-      outputBuffer->setFlags(AVBufferFlags::kEndOfStream);
+      outputBuffer = PixelBuffer::createFlagsOnly();
+      if (outputBuffer != nullptr) {
+        outputBuffer->setFlags(PixelBufferFlags::EndOfStream);
+      }
     } else {
       if (info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) {
         AMediaCodec_releaseOutputBuffer(decoder.get(), outputIndex, false);
@@ -271,12 +283,15 @@ std::shared_ptr<AVPixelBuffer> NativeVideoDecoder::dequeueOutputBuffer() {
       // whether the video is rendered to the surface or just the software
       if (hasOutputSurface()) {
         outputBuffer = dequeueAvailableOutputBuffer(PixelFormat::kFormatSurface);
-        auto frameBuffer = outputBuffer->asMediaCodecBuffer();
-        if (frameBuffer) {
-          frameBuffer->setIndex(outputIndex);
-          frameBuffer->setSurfaceFrameSource(mSurfaceFrames);
+        if (outputBuffer == nullptr) {
+          AMediaCodec_releaseOutputBuffer(decoder.get(), outputIndex, false);
+        } else {
+        const auto surfaceStorage = mediaCodecSurfaceStorage(outputBuffer);
+        if (surfaceStorage != nullptr) {
+          surfaceStorage->setIndex(static_cast<int>(outputIndex));
         }
-        outputBuffer->timeUs(info.presentationTimeUs);
+        outputBuffer->setSurfaceFrameSource(mSurfaceFrames);
+        outputBuffer->setTimeUs(info.presentationTimeUs);
         if (mSurfaceIsSampled) {
           static std::atomic<int> reported{ 0 };
           if (reported++ < 3) {
@@ -286,9 +301,10 @@ std::shared_ptr<AVPixelBuffer> NativeVideoDecoder::dequeueOutputBuffer() {
           // can ask for it. Rendering here is the only point that still has the codec's index, and the index
           // is cleared afterwards so that a later release does not hand the same buffer back twice.
           AMediaCodec_releaseOutputBuffer(decoder.get(), outputIndex, true);
-          if (frameBuffer) {
-            frameBuffer->setIndex(INDEX_UNSET);
+          if (surfaceStorage != nullptr) {
+            surfaceStorage->clearIndex();
           }
+        }
         }
       } else {
         int colorFormat;
@@ -310,41 +326,39 @@ std::shared_ptr<AVPixelBuffer> NativeVideoDecoder::dequeueOutputBuffer() {
 
   if (outputBuffer == nullptr && mInputEof) {
     mOutputEof = true;
-    outputBuffer = dequeueAvailableOutputBuffer(PixelFormat::kFormatSurface);
-    outputBuffer->clear();
-    outputBuffer->setFlags(AVBufferFlags::kEndOfStream);
+    outputBuffer = PixelBuffer::createFlagsOnly();
+    if (outputBuffer != nullptr) {
+      outputBuffer->setFlags(PixelBufferFlags::EndOfStream);
+    }
   }
 
+  if (outputBuffer && !isAtLeastOutputStartTimeUs(outputBuffer->timeUs())) {
+    outputBuffer->addFlag(PixelBufferFlags::Discard);
+  }
   return outputBuffer;
 }
 
 void NativeVideoDecoder::signalEndOfInputStream() {
   auto buffer = dequeueInputBuffer();
   if (buffer != nullptr) {
-    buffer->clear();
-    buffer->setFlags(AVBufferFlags::kEndOfStream);
+    buffer->setFlags(PixelBufferFlags::EndOfStream);
+    buffer->setTimeUs(0);
+    buffer->setDurationUs(0);
+    buffer->setSkippedOutputBufferCount(0);
     queueInputBuffer(buffer);
   } else {
     mInputEof = true;
   }
 }
 
-void NativeVideoDecoder::releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& frameBuffer, bool render) {
-  if (decoder != nullptr) {
-    const auto buffer = frameBuffer->asMediaCodecBuffer();
-    if (buffer != nullptr) {
-      AMediaCodec_releaseOutputBuffer(decoder.get(), buffer->index(), render);
-    }
+void NativeVideoDecoder::releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& frameBuffer, bool render) {
+  if (frameBuffer == nullptr) {
+    return;
   }
-  frameBuffer->release();
-}
-
-void NativeVideoDecoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> outputBuffer) {
-  std::unique_lock<std::mutex> lock(pending_lock_);
-  if (outputBuffer) {
-    outputBuffer->clear();
-    availableOutputBuffers.push_back(std::move(outputBuffer));
+  if (const auto storage = mediaCodecSurfaceStorage(frameBuffer); storage != nullptr) {
+    storage->releaseCodec(render);
   }
+  // A CPU frame is released when its last shared_ptr drops; there is no manual release.
 }
 
 void NativeVideoDecoder::parseOutputFormat(AMediaFormat* mediaFormat) {
@@ -433,7 +447,7 @@ void NativeVideoDecoder::parseOutputFormat(AMediaFormat* mediaFormat) {
   outputFormat = MediaCodecUtils::convertToMediaFormat(mediaFormat);
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 NativeVideoDecoder::createSoftwareFrameBuffer(
   uint8_t* data, int size, ssize_t index, const AMediaCodecBufferInfo& info, int colorFormat) {
   switch (colorFormat) {
@@ -458,15 +472,21 @@ NativeVideoDecoder::createSoftwareFrameBuffer(
   return nullptr;
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 NativeVideoDecoder::createSoftwareBufferCopyYuv420Planar(
   uint8_t* data, int size, ssize_t index, const AMediaCodecBufferInfo& info) {
   uint8_t* src;
   auto outputFrame = dequeueAvailableOutputBuffer(PixelFormat::kFormatI420);
-  outputFrame->timeUs(info.presentationTimeUs);
+  if (outputFrame == nullptr) {
+    AMediaCodec_releaseOutputBuffer(decoder.get(), index, false);
+    return nullptr;
+  }
+  outputFrame->setTimeUs(info.presentationTimeUs);
 
-  auto i420PixelBuffer = outputFrame->asI420PixelBuffer();
-  if (i420PixelBuffer) {
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard destinationLock(outputFrame);
+  if (destinationLock.lock(PixelBufferLockMode::Write, planes, &planeCount) && planeCount >= 3) {
     for (int i = 0; i < 3; i++) {
       int stride = decodeInfo.stride;
       int height;
@@ -487,12 +507,9 @@ NativeVideoDecoder::createSoftwareBufferCopyYuv420Planar(
         src += (decodeInfo.cropLeft / 2);
       }
 
-      if (i == 0) {
-        memcpy(i420PixelBuffer->mutableDataY(), src, height * stride);
-      } else if (i == 1) {
-        memcpy(i420PixelBuffer->mutableDataU(), src, height * stride);
-      } else if (i == 2) {
-        memcpy(i420PixelBuffer->mutableDataV(), src, height * stride);
+      if (planes[i].data != nullptr && planes[i].rowBytes >= stride &&
+          planes[i].height >= height) {
+        memcpy(planes[i].data, src, static_cast<size_t>(height) * stride);
       }
     }
   }
@@ -501,16 +518,21 @@ NativeVideoDecoder::createSoftwareBufferCopyYuv420Planar(
   return outputFrame;
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 NativeVideoDecoder::createSoftwareBufferCopyYuv420SemiPlanar(
   uint8_t* data, int size, ssize_t index, const AMediaCodecBufferInfo& info) {
   uint8_t* src = nullptr;
-  auto outputFrame =
-    dequeueAvailableOutputBuffer(PixelFormat::kFormatNV12);
-  outputFrame->timeUs(info.presentationTimeUs);
+  auto outputFrame = dequeueAvailableOutputBuffer(PixelFormat::kFormatNV12);
+  if (outputFrame == nullptr) {
+    AMediaCodec_releaseOutputBuffer(decoder.get(), index, false);
+    return nullptr;
+  }
+  outputFrame->setTimeUs(info.presentationTimeUs);
 
-  auto nv12PixelBuffer = outputFrame->asNV12PixelBuffer();
-  if (nv12PixelBuffer) {
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard destinationLock(outputFrame);
+  if (destinationLock.lock(PixelBufferLockMode::Write, planes, &planeCount) && planeCount >= 2) {
     for (int i = 0; i < 2; i++) {
       int height = 0;
       src = data + info.offset;
@@ -525,10 +547,9 @@ NativeVideoDecoder::createSoftwareBufferCopyYuv420SemiPlanar(
         src += decodeInfo.cropLeft;
       }
 
-      if (i == 0) {
-        memcpy(nv12PixelBuffer->mutableDataY(), src, height * decodeInfo.stride);
-      } else {
-        memcpy(nv12PixelBuffer->mutableDataUV(), src, height * decodeInfo.stride);
+      if (planes[i].data != nullptr && planes[i].rowBytes >= decodeInfo.stride &&
+          planes[i].height >= height) {
+        memcpy(planes[i].data, src, static_cast<size_t>(height) * decodeInfo.stride);
       }
     }
   }
@@ -537,16 +558,21 @@ NativeVideoDecoder::createSoftwareBufferCopyYuv420SemiPlanar(
   return outputFrame;
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 NativeVideoDecoder::createSoftwareBufferCopyYuv420PackedSemiPlanar(
   uint8_t* data, int size, ssize_t index, const AMediaCodecBufferInfo& info) {
   uint8_t* src = nullptr;
-  auto outputFrame =
-    dequeueAvailableOutputBuffer(PixelFormat::kFormatNV12);
-  outputFrame->timeUs(info.presentationTimeUs);
+  auto outputFrame = dequeueAvailableOutputBuffer(PixelFormat::kFormatNV12);
+  if (outputFrame == nullptr) {
+    AMediaCodec_releaseOutputBuffer(decoder.get(), index, false);
+    return nullptr;
+  }
+  outputFrame->setTimeUs(info.presentationTimeUs);
 
-  auto nv12PixelBuffer = outputFrame->asNV12PixelBuffer();
-  if (nv12PixelBuffer) {
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard destinationLock(outputFrame);
+  if (destinationLock.lock(PixelBufferLockMode::Write, planes, &planeCount) && planeCount >= 2) {
     for (int i = 0; i < 2; i++) {
       int height;
       src = data + info.offset;
@@ -560,10 +586,9 @@ NativeVideoDecoder::createSoftwareBufferCopyYuv420PackedSemiPlanar(
         src += decodeInfo.cropLeft;
       }
 
-      if (i == 0) {
-        memcpy(nv12PixelBuffer->mutableDataY(), src, height * decodeInfo.stride);
-      } else {
-        memcpy(nv12PixelBuffer->mutableDataUV(), src, height * decodeInfo.stride);
+      if (planes[i].data != nullptr && planes[i].rowBytes >= decodeInfo.stride &&
+          planes[i].height >= height) {
+        memcpy(planes[i].data, src, static_cast<size_t>(height) * decodeInfo.stride);
       }
     }
   }
@@ -572,37 +597,41 @@ NativeVideoDecoder::createSoftwareBufferCopyYuv420PackedSemiPlanar(
   return outputFrame;
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 NativeVideoDecoder::dequeueAvailableOutputBuffer(const PixelFormat& formatType) {
-  std::shared_ptr<AVPixelBuffer> frameBuffer = nullptr;
-  {
-    std::unique_lock<std::mutex> lock(pending_lock_);
-    if (!availableOutputBuffers.empty()) {
-      frameBuffer = std::move(availableOutputBuffers.front());
-      availableOutputBuffers.pop_front();
+  std::shared_ptr<PixelBuffer> frameBuffer;
+  switch (formatType) {
+    case PixelFormat::kFormatSurface: {
+      frameBuffer = PixelBuffer::create(std::make_shared<MediaCodecSurfaceBufferStorage>(
+        mSurfaceOutputTarget, mWidth, mHeight));
+      break;
     }
-    if (!frameBuffer) {
-      switch (formatType) {
-        case PixelFormat::kFormatSurface: {
-          frameBuffer = std::make_shared<MediaCodecBuffer>(this, mWidth, mHeight);
-          break;
-        }
-        case PixelFormat::kFormatI420: {
-          int strideY = decodeInfo.stride;
-          int strideU = (decodeInfo.stride + 1) / 2;
-          int strideV = (decodeInfo.stride + 1) / 2;
-          frameBuffer = std::make_shared<I420PixelBuffer>(
-            this, decodeInfo.width, decodeInfo.height, strideY, strideU, strideV);
-          break;
-        }
-        case PixelFormat::kFormatNV12: {
-          frameBuffer = std::make_shared<NV12PixelBuffer>(
-            this, decodeInfo.width, decodeInfo.height, decodeInfo.stride, decodeInfo.stride);
-          break;
-        }
-      }
+    case PixelFormat::kFormatI420: {
+      const int chromaWidth = (decodeInfo.width + 1) / 2;
+      const int chromaHeight = (decodeInfo.height + 1) / 2;
+      const std::vector<PixelBufferPlaneLayout> layout = {
+        { decodeInfo.stride, decodeInfo.width, decodeInfo.height },
+        { (decodeInfo.stride + 1) / 2, chromaWidth, chromaHeight },
+        { (decodeInfo.stride + 1) / 2, chromaWidth, chromaHeight },
+      };
+      frameBuffer = PixelBuffer::createCpu(PixelFormat::kFormatI420, decodeInfo.width,
+        decodeInfo.height, layout);
+      break;
     }
-    frameBuffer->clear();
+    case PixelFormat::kFormatNV12: {
+      const int chromaWidth = (decodeInfo.width + 1) / 2;
+      const int chromaHeight = (decodeInfo.height + 1) / 2;
+      const std::vector<PixelBufferPlaneLayout> layout = {
+        { decodeInfo.stride, decodeInfo.width, decodeInfo.height },
+        { decodeInfo.stride, chromaWidth, chromaHeight },
+      };
+      frameBuffer = PixelBuffer::createCpu(PixelFormat::kFormatNV12, decodeInfo.width,
+        decodeInfo.height, layout);
+      break;
+    }
+    default: {
+      break;
+    }
   }
   return frameBuffer;
 }

@@ -19,6 +19,7 @@
 #include <coral/codec/Error.h>
 #include <coral/media/Buffer.h>
 #include <coral/media/Format.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <minilog/log.h>
 
@@ -26,10 +27,68 @@
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <type_traits>
 #include <thread>
 #include <vector>
 
 namespace coral {
+
+namespace simple_decoder_detail {
+
+/** The output-buffer operations which differ between an AVFrameBuffer and the PixelBuffer handle. */
+inline bool shouldSkip(const AVFrameBuffer& buffer) {
+  return buffer.shouldBeSkipped;
+}
+inline bool shouldSkip(const PixelBuffer& buffer) {
+  return buffer.isDiscard();
+}
+inline void markSkipped(AVFrameBuffer& buffer) {
+  buffer.shouldBeSkipped = true;
+}
+inline void markSkipped(PixelBuffer& buffer) {
+  buffer.addFlag(PixelBufferFlags::Discard);
+}
+inline void clearOutput(AVFrameBuffer& buffer) {
+  buffer.clear();
+}
+inline void clearOutput(PixelBuffer& buffer) {
+  buffer.setFlags(PixelBufferFlags::None);
+  buffer.setTimeUs(0);
+  buffer.setDurationUs(0);
+  buffer.setSkippedOutputBufferCount(0);
+}
+inline void markEndOfStream(AVFrameBuffer& buffer) {
+  buffer.addFlag(AVBufferFlags::kEndOfStream);
+}
+inline void markEndOfStream(PixelBuffer& buffer) {
+  buffer.addFlag(PixelBufferFlags::EndOfStream);
+}
+inline void markFirstSample(AVFrameBuffer& buffer) {
+  buffer.addFlag(AVBufferFlags::kFirstSample);
+}
+inline void markFirstSample(PixelBuffer& buffer) {
+  buffer.addFlag(PixelBufferFlags::FirstSample);
+}
+inline void setTimeUs(AVFrameBuffer& buffer, const int64_t timeUs) {
+  buffer.timeUs(timeUs);
+}
+inline void setTimeUs(PixelBuffer& buffer, const int64_t timeUs) {
+  buffer.setTimeUs(timeUs);
+}
+inline void setSkippedOutputBufferCount(AVFrameBuffer& buffer, const int count) {
+  buffer.skippedOutputBufferCount = count;
+}
+inline void setSkippedOutputBufferCount(PixelBuffer& buffer, const int count) {
+  buffer.setSkippedOutputBufferCount(count);
+}
+inline void releaseOutput(AVFrameBuffer& buffer) {
+  buffer.release();
+}
+inline void releaseOutput(PixelBuffer&) {
+  // A PixelBuffer is released by the last shared_ptr; dropping the reference is the release.
+}
+
+} // namespace simple_decoder_detail
 
 /**
  * Base class for {@link SimpleDecoder}s that use their own decode thread and decode each input
@@ -65,8 +124,10 @@ public:
       availableInputBuffers[i] = std::move(createInputBuffer());
       availableInputBuffers[i]->ensureSpaceForWrite(maxInputBufferSize);
     }
-    for (auto i = 0; i < availableOutputBuffers.size(); ++i) {
-      availableOutputBuffers[i] = std::move(createOutputBuffer());
+    if constexpr (!std::is_same_v<O, PixelBuffer>) {
+      for (auto i = 0; i < availableOutputBuffers.size(); ++i) {
+        availableOutputBuffers[i] = std::move(createOutputBuffer());
+      }
     }
   }
 
@@ -169,7 +230,7 @@ public:
     }
     for (auto& outputBuffer: releasedOutputBuffers) {
       if (outputBuffer != nullptr) {
-        outputBuffer->release();
+        simple_decoder_detail::releaseOutput(*outputBuffer);
       }
     }
   }
@@ -193,7 +254,12 @@ protected:
         skippedOutputBufferCount(0),
         outputStartTimeUs(Definitions::kTimeUnset) {
     availableInputBuffers.resize(availableInputBufferCount);
-    availableOutputBuffers.resize(availableOutputBufferCount);
+    if constexpr (std::is_same_v<O, PixelBuffer>) {
+      availableOutputBufferCount = 0;
+      availableOutputBuffers.clear();
+    } else {
+      availableOutputBuffers.resize(availableOutputBufferCount);
+    }
   }
 
   /**
@@ -261,10 +327,14 @@ protected:
 
   std::shared_ptr<O> dequeueAvailableOutputBuffer() {
     std::unique_lock<std::mutex> lock(pending_lock_);
-    if (availableOutputBufferCount > 0) {
-      return dequeueAvailableOutputBufferInternal();
+    if constexpr (std::is_same_v<O, PixelBuffer>) {
+      return createOutputBuffer();
+    } else {
+      if (availableOutputBufferCount > 0) {
+        return dequeueAvailableOutputBufferInternal();
+      }
+      return nullptr;
     }
-    return nullptr;
   }
 
   void queueOutputBuffer(const std::shared_ptr<O> &outputBuffer) {
@@ -314,20 +384,30 @@ private:
       }
       inputBuffer = queuedInputBuffers.front();
       queuedInputBuffers.pop_front();
-      outputBuffer = dequeueAvailableOutputBufferInternal();
+      if constexpr (std::is_same_v<O, PixelBuffer>) {
+        outputBuffer = createOutputBuffer();
+        if (outputBuffer == nullptr) {
+          // Put the input back at the front: no output slot could be allocated, so nothing was
+          // consumed. The caller will be notified by the next process loop.
+          queuedInputBuffers.push_front(std::move(inputBuffer));
+          return false;
+        }
+      } else {
+        outputBuffer = dequeueAvailableOutputBufferInternal();
+      }
       resetMediaCodec = flushed;
       flushed = false;
     }
 
     if (inputBuffer->isEndOfStream()) {
-      outputBuffer->addFlag(AVBufferFlags::kEndOfStream);
+      simple_decoder_detail::markEndOfStream(*outputBuffer);
     } else {
-      outputBuffer->timeUs(inputBuffer->timeUs());
+      simple_decoder_detail::setTimeUs(*outputBuffer, inputBuffer->timeUs());
       if (inputBuffer->isFirstSample()) {
-        outputBuffer->addFlag(AVBufferFlags::kFirstSample);
+        simple_decoder_detail::markFirstSample(*outputBuffer);
       }
       if (!isAtLeastOutputStartTimeUs(inputBuffer->timeUs())) {
-        outputBuffer->shouldBeSkipped = true;
+        simple_decoder_detail::markSkipped(*outputBuffer);
       }
       auto result = decodeBuffer(inputBuffer, outputBuffer, resetMediaCodec);
       if (result != std::nullopt) {
@@ -346,17 +426,17 @@ private:
       std::unique_lock<std::mutex> lock(pending_lock_);
       if (flushed) {
         releaseOutput = true;
-      } else if (outputBuffer->shouldBeSkipped) {
+      } else if (simple_decoder_detail::shouldSkip(*outputBuffer)) {
         skippedOutputBufferCount++;
         releaseOutput = true;
       } else {
-        outputBuffer->skippedOutputBufferCount = skippedOutputBufferCount;
+        simple_decoder_detail::setSkippedOutputBufferCount(*outputBuffer, skippedOutputBufferCount);
         skippedOutputBufferCount = 0;
         queueOutputBufferInternal(outputBuffer);
       }
     }
     if (releaseOutput) {
-      outputBuffer->release();
+      simple_decoder_detail::releaseOutput(*outputBuffer);
       outputBuffer = nullptr;
     }
     // Make the input buffer available again and service a pending end-of-stream request under the
@@ -380,11 +460,18 @@ private:
   }
 
   [[nodiscard]] bool canProcessBuffer() const {
+    if constexpr (std::is_same_v<O, PixelBuffer>) {
+      return !queuedInputBuffers.empty();
+    }
     return !queuedInputBuffers.empty() && availableOutputBufferCount > 0;
   }
 
   std::shared_ptr<O> dequeueAvailableOutputBufferInternal() {
-    return availableOutputBuffers[--availableOutputBufferCount];
+    if constexpr (std::is_same_v<O, PixelBuffer>) {
+      return createOutputBuffer();
+    } else {
+      return availableOutputBuffers[--availableOutputBufferCount];
+    }
   }
 
   void queueOutputBufferInternal(std::shared_ptr<O> outputBuffer) {
@@ -397,8 +484,13 @@ private:
   }
 
   void releaseOutputBufferInternal(std::shared_ptr<O> outputBuffer) {
-    outputBuffer->clear();
-    availableOutputBuffers[availableOutputBufferCount++] = std::move(outputBuffer);
+    if constexpr (std::is_same_v<O, PixelBuffer>) {
+      // Dropping the last reference is the release; there is no reusable slot to push back.
+      static_cast<void>(outputBuffer);
+    } else {
+      outputBuffer->clear();
+      availableOutputBuffers[availableOutputBufferCount++] = std::move(outputBuffer);
+    }
   }
 };
 

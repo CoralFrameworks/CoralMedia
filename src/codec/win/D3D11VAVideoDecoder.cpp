@@ -18,7 +18,6 @@
 
 #if defined(WINDOWS) || defined(WIN32)
 
-#include "D3D11VAHardwarePixelBuffer.h"
 #include "WmfMediaUtils.h"
 #include "WmfVideoDecoder.h"
 
@@ -125,7 +124,9 @@ bool isSupportedSps(const d3d11va::Sps& sps, const d3d11va::Pps& pps) {
 
 } // namespace anonymous
 
-D3D11VAVideoDecoder::D3D11VAVideoDecoder() = default;
+D3D11VAVideoDecoder::D3D11VAVideoDecoder()
+  : mOutstandingOutputCount(std::make_shared<std::atomic_int>(0)) {
+}
 
 D3D11VAVideoDecoder::~D3D11VAVideoDecoder() { release(); }
 
@@ -568,11 +569,6 @@ void D3D11VAVideoDecoder::flush() {
     return;
   }
   resetPictureBuffer();
-  for (const auto& frame: mPendingFrames) {
-    if (frame != nullptr) {
-      frame->release();
-    }
-  }
   mPendingFrames.clear();
   if (mInputBuffer != nullptr) {
     mInputBuffer->clear();
@@ -586,7 +582,7 @@ void D3D11VAVideoDecoder::flush() {
   mPreviousFrameNumOffset = 0;
   mPreviousPicOrderCntMsb = 0;
   mPreviousPicOrderCntLsb = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
 }
 
 void D3D11VAVideoDecoder::release() {
@@ -603,11 +599,6 @@ void D3D11VAVideoDecoder::release() {
 
 void D3D11VAVideoDecoder::releaseD3D11VAState() {
   resetPictureBuffer();
-  for (const auto& frame: mPendingFrames) {
-    if (frame != nullptr) {
-      frame->release();
-    }
-  }
   mPendingFrames.clear();
   mInputBuffer.reset();
   mConvertedSlots.clear();
@@ -632,7 +623,7 @@ void D3D11VAVideoDecoder::releaseD3D11VAState() {
   mDrainDone = false;
   mDiscardUntilIdr = false;
   mConfigured = false;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
 }
 
 // --------------------------------------------------------------------------------------------------
@@ -644,7 +635,7 @@ std::shared_ptr<AVPacketBuffer> D3D11VAVideoDecoder::dequeueInputBuffer() {
   if (!mConfigured || mInputEndOfStream || mInputDequeued || mInputBuffer == nullptr) {
     return nullptr;
   }
-  if (mPendingFrames.size() >= MAX_PENDING_FRAMES || mOutstandingOutputCount >= MAX_OUTSTANDING_FRAMES) {
+  if (mPendingFrames.size() >= MAX_PENDING_FRAMES || mOutstandingOutputCount->load() >= MAX_OUTSTANDING_FRAMES) {
     return nullptr;
   }
   mInputDequeued = true;
@@ -757,7 +748,7 @@ void D3D11VAVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> input
   }
 }
 
-std::shared_ptr<AVPixelBuffer> D3D11VAVideoDecoder::dequeueOutputBuffer() {
+std::shared_ptr<PixelBuffer> D3D11VAVideoDecoder::dequeueOutputBuffer() {
   if (mFallback) {
     return mFallback->dequeueOutputBuffer();
   }
@@ -765,7 +756,7 @@ std::shared_ptr<AVPixelBuffer> D3D11VAVideoDecoder::dequeueOutputBuffer() {
     auto frame = std::move(mPendingFrames.front());
     mPendingFrames.pop_front();
     if (frame != nullptr && !frame->isEndOfStream()) {
-      ++mOutstandingOutputCount;
+      ++(*mOutstandingOutputCount);
     }
     return frame;
   }
@@ -777,7 +768,7 @@ std::shared_ptr<AVPixelBuffer> D3D11VAVideoDecoder::dequeueOutputBuffer() {
         auto frame = std::move(mPendingFrames.front());
         mPendingFrames.pop_front();
         if (frame != nullptr && !frame->isEndOfStream()) {
-          ++mOutstandingOutputCount;
+          ++(*mOutstandingOutputCount);
         }
         return frame;
       }
@@ -791,15 +782,15 @@ std::shared_ptr<AVPixelBuffer> D3D11VAVideoDecoder::dequeueOutputBuffer() {
   return nullptr;
 }
 
-void D3D11VAVideoDecoder::releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, const bool render) {
+void D3D11VAVideoDecoder::releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer, const bool render) {
   static_cast<void>(render);
   if (mFallback) {
     mFallback->releaseOutputBuffer(outputBuffer, render);
     return;
   }
-  if (outputBuffer) {
-    outputBuffer->release();
-  }
+  static_cast<void>(outputBuffer);
+  // The last handle's storage release callback returns the slot; an explicit call must not while
+  // the consumer may still hold the frame.
 }
 
 void D3D11VAVideoDecoder::signalEndOfInputStream() {
@@ -818,36 +809,21 @@ void D3D11VAVideoDecoder::setOutputStartTimeUs(const int64_t outputStartTimeUs) 
   mOutputStartTimeUs = outputStartTimeUs;
 }
 
-void D3D11VAVideoDecoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) {
-  if (!frameBuffer) {
+void D3D11VAVideoDecoder::releaseFrame(const std::shared_ptr<std::atomic_int>& outstanding) {
+  if (outstanding == nullptr) {
     return;
   }
-  auto hardware = std::dynamic_pointer_cast<D3D11VAHardwarePixelBuffer>(frameBuffer);
-  if (hardware == nullptr) {
-    return;
-  }
-  {
-    std::lock_guard<std::mutex> lock(mSlotMutex);
-    if (hardware->isConverted()) {
-      const auto index = hardware->slotIndex();
-      if (index >= 0 && index < static_cast<int>(mConvertedSlots.size()) && mConvertedSlots[index].consumerHolds > 0) {
-        --mConvertedSlots[index].consumerHolds;
-      }
-    } else {
-      const auto index = hardware->slotIndex();
-      if (index >= 0 && index < static_cast<int>(mDecodeSlots.size()) && mDecodeSlots[index].consumerHolds > 0) {
-        --mDecodeSlots[index].consumerHolds;
-      }
-    }
-  }
-  if (mOutstandingOutputCount > 0) {
-    --mOutstandingOutputCount;
+  auto count = outstanding->load(std::memory_order_relaxed);
+  while (count > 0 &&
+         !outstanding->compare_exchange_weak(count, count - 1, std::memory_order_relaxed)) {
   }
 }
 
-std::shared_ptr<AVPixelBuffer> D3D11VAVideoDecoder::createEndOfStreamBuffer() {
-  auto buffer = AVPixelBuffer::newFlagsOnlyInstance();
-  buffer->setFlags(AVBufferFlags::kEndOfStream);
+std::shared_ptr<PixelBuffer> D3D11VAVideoDecoder::createEndOfStreamBuffer() {
+  auto buffer = PixelBuffer::createFlagsOnly();
+  if (buffer != nullptr) {
+    buffer->setFlags(PixelBufferFlags::EndOfStream);
+  }
   return buffer;
 }
 
@@ -1015,7 +991,7 @@ bool D3D11VAVideoDecoder::decodePicture(const std::vector<d3d11va::NalUnit>& sli
     MINILOG_WARN("the D3D11VA decoder has no free decode surface (pictures={}, short={}, "
                  "long={}, pending={}, outstanding={})",
             mPictures.size(), mShortTermReferences.size(), mLongTermReferences.size(), mPendingFrames.size(),
-            mOutstandingOutputCount.load());
+            mOutstandingOutputCount->load());
     return false;
   }
 
@@ -1717,7 +1693,7 @@ bool D3D11VAVideoDecoder::emitPicture(const std::shared_ptr<Picture>& picture) {
   if (picture == nullptr || picture->outputDone) {
     return true;
   }
-  std::shared_ptr<AVPixelBuffer> output;
+  std::shared_ptr<PixelBuffer> output;
   if (mConvertOutput) {
     if (!convertPicture(picture, output)) {
       MINILOG_WARN("the D3D11VA decoder could not convert a frame to BGRA");
@@ -1728,16 +1704,24 @@ bool D3D11VAVideoDecoder::emitPicture(const std::shared_ptr<Picture>& picture) {
     if (picture->slot < 0 || picture->slot >= static_cast<int>(mDecodeSlots.size())) {
       return false;
     }
-    auto buffer = std::make_shared<D3D11VAHardwarePixelBuffer>(this, mDecodeTexture,
-            static_cast<uint32_t>(picture->slot), mWidth, mHeight, HardwarePixelBuffer::TextureFormat::kNv12,
-            PixelFormat::kFormatNV12, picture->slot, false);
-    buffer->timeUs(picture->timeUs);
-    buffer->setColorInfo(mOutputColorInfo);
-    if (!isAtLeastOutputStartTime(picture->timeUs)) {
-      buffer->shouldBeSkipped = true;
+    auto holds = mDecodeSlots[picture->slot].consumerHolds;
+    auto outstanding = mOutstandingOutputCount;
+    auto buffer = createD3D11PixelBuffer(mDecodeTexture.Get(), mWidth, mHeight,
+            PixelFormat::kFormatNV12, mOutputColorInfo, picture->timeUs,
+            [outstanding, holds] {
+              if (holds != nullptr && holds->load(std::memory_order_relaxed) > 0) {
+                --(*holds);
+              }
+              releaseFrame(outstanding);
+            },
+            static_cast<uint32_t>(picture->slot));
+    if (buffer != nullptr) {
+      if (!isAtLeastOutputStartTime(picture->timeUs)) {
+        buffer->addFlag(PixelBufferFlags::Discard);
+      }
+      ++(*mDecodeSlots[picture->slot].consumerHolds);
+      output = std::move(buffer);
     }
-    ++mDecodeSlots[picture->slot].consumerHolds;
-    output = std::move(buffer);
   }
   if (output == nullptr) {
     MINILOG_WARN("the D3D11VA decoder could not emit a decoded picture");
@@ -1755,7 +1739,7 @@ bool D3D11VAVideoDecoder::emitPicture(const std::shared_ptr<Picture>& picture) {
 }
 
 bool D3D11VAVideoDecoder::convertPicture(const std::shared_ptr<Picture>& picture,
-        std::shared_ptr<AVPixelBuffer>& output) {
+        std::shared_ptr<PixelBuffer>& output) {
   if (!mVideoProcessor || mProcessorEnumerator == nullptr || picture->slot < 0 ||
           picture->slot >= static_cast<int>(mDecodeSlots.size())) {
     return false;
@@ -1764,9 +1748,9 @@ bool D3D11VAVideoDecoder::convertPicture(const std::shared_ptr<Picture>& picture
   {
     std::lock_guard<std::mutex> lock(mSlotMutex);
     for (int index = 0; index < static_cast<int>(mConvertedSlots.size()); ++index) {
-      if (mConvertedSlots[index].consumerHolds == 0) {
+      if (mConvertedSlots[index].consumerHolds->load() == 0) {
         slot = index;
-        ++mConvertedSlots[index].consumerHolds;
+        ++(*mConvertedSlots[index].consumerHolds);
         break;
       }
     }
@@ -1787,7 +1771,7 @@ bool D3D11VAVideoDecoder::convertPicture(const std::shared_ptr<Picture>& picture
   if (FAILED(result) || inputView == nullptr) {
     MINILOG_WARN("the D3D11VA decoder could not read the decoded texture");
     std::lock_guard<std::mutex> lock(mSlotMutex);
-    --mConvertedSlots[slot].consumerHolds;
+    --(*mConvertedSlots[slot].consumerHolds);
     return false;
   }
 
@@ -1808,16 +1792,27 @@ bool D3D11VAVideoDecoder::convertPicture(const std::shared_ptr<Picture>& picture
   if (FAILED(result) || !waitForGpu()) {
     MINILOG_WARN("the D3D11VA BGRA conversion failed: {}", WmfMediaUtils::hresultToString(result));
     std::lock_guard<std::mutex> lock(mSlotMutex);
-    --mConvertedSlots[slot].consumerHolds;
+    --(*mConvertedSlots[slot].consumerHolds);
     return false;
   }
 
-  auto buffer = std::make_shared<D3D11VAHardwarePixelBuffer>(this, mConvertedSlots[slot].texture, 0, mWidth, mHeight,
-          HardwarePixelBuffer::TextureFormat::kRgba, PixelFormat::kFormatBGRA, slot, true);
-  buffer->timeUs(picture->timeUs);
-  buffer->setColorInfo(mOutputColorInfo);
+  auto holds = mConvertedSlots[slot].consumerHolds;
+  auto outstanding = mOutstandingOutputCount;
+  auto buffer = createD3D11PixelBuffer(mConvertedSlots[slot].texture.Get(), mWidth, mHeight,
+          PixelFormat::kFormatBGRA, mOutputColorInfo, picture->timeUs,
+          [outstanding, holds] {
+            if (holds != nullptr && holds->load(std::memory_order_relaxed) > 0) {
+              --(*holds);
+            }
+            releaseFrame(outstanding);
+          });
+  if (buffer == nullptr) {
+    std::lock_guard<std::mutex> lock(mSlotMutex);
+    --(*mConvertedSlots[slot].consumerHolds);
+    return false;
+  }
   if (!isAtLeastOutputStartTime(picture->timeUs)) {
-    buffer->shouldBeSkipped = true;
+    buffer->addFlag(PixelBufferFlags::Discard);
   }
   output = std::move(buffer);
   return true;
@@ -1836,8 +1831,8 @@ int D3D11VAVideoDecoder::allocateDecodeSlot() {
 int D3D11VAVideoDecoder::allocateConvertedSlot() {
   std::lock_guard<std::mutex> lock(mSlotMutex);
   for (int index = 0; index < static_cast<int>(mConvertedSlots.size()); ++index) {
-    if (mConvertedSlots[index].consumerHolds == 0) {
-      ++mConvertedSlots[index].consumerHolds;
+    if (mConvertedSlots[index].consumerHolds->load() == 0) {
+      ++(*mConvertedSlots[index].consumerHolds);
       return index;
     }
   }

@@ -16,12 +16,14 @@
 
 #include "WmfVideoDecoder.h"
 
-#include "WmfHardwarePixelBuffer.h"
 #include "WmfMediaUtils.h"
 
 #include <coral/codec/HardwareVideo.h>
 
 #include <coral/media/Definitions.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBufferD3D11.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <minilog/log.h>
 
 #include <mfapi.h>
@@ -211,19 +213,11 @@ ColorInfo colorInfoOf(IMFMediaType* mediaType) {
 } // namespace anonymous
 
 WmfVideoDecoder::WmfVideoDecoder()
-  : mBufferOwnerState(std::make_shared<WmfHardwarePixelBuffer::OwnerState>()) {
-  mBufferOwnerState->owner = this;
+  : mOutstandingOutputCount(std::make_shared<std::atomic_int>(0)) {
   mWmfStarted = WmfMediaUtils::startup();
 }
 
 WmfVideoDecoder::~WmfVideoDecoder() {
-  // A hardware frame handed out earlier may still be referenced by the effect input or the UI. Its
-  // release must not call back into a decoder that is being destroyed: drop the owner under the
-  // buffer's lock before any decoder member goes away.
-  if (mBufferOwnerState != nullptr) {
-    const std::lock_guard<std::mutex> lock(mBufferOwnerState->mutex);
-    mBufferOwnerState->owner = nullptr;
-  }
   release();
   if (mWmfStarted) {
     WmfMediaUtils::shutdown();
@@ -504,7 +498,7 @@ void WmfVideoDecoder::start() {
     return;
   }
   mInputsSinceOutput = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
   mSequenceHeaderPrepended = false;
   mTransform.notifyStartOfStream();
 }
@@ -521,16 +515,13 @@ void WmfVideoDecoder::flush() {
   }
   mPendingInputSamples.clear();
   // The frames that were decoded are dropped with the stream they belong to.
-  for (const auto& frame : mPendingFrames) {
-    frame->release();
-  }
   mPendingFrames.clear();
   mInputDequeued = false;
   mInputEndOfStream = false;
   mOutputEndOfStream = false;
   mDrainRequested = false;
   mInputsSinceOutput = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
   mSequenceHeaderPrepended = false;
 }
 
@@ -539,17 +530,13 @@ void WmfVideoDecoder::release() {
   mTransform.reset();
   mPendingInputSamples.clear();
   mInputBuffer.reset();
-  for (const auto& frame : mPendingFrames) {
-    frame->release();
-  }
   mPendingFrames.clear();
-  discardBuffers();
   mInputDequeued = false;
   mInputEndOfStream = true;
   mOutputEndOfStream = true;
   mConfigured = false;
   mInputsSinceOutput = 0;
-  mOutstandingOutputCount = 0;
+  *mOutstandingOutputCount = 0;
   mSequenceHeaderPrepended = false;
   // The device manager is released after the transform, because the transform's pool holds the textures
   // the manager owns; the frames already handed out keep their own reference to the texture, not to the
@@ -560,34 +547,7 @@ void WmfVideoDecoder::release() {
   mHardwareSurface.reset();
 }
 
-void WmfVideoDecoder::discardBuffers() {
-  std::lock_guard<std::mutex> lock(mPendingLock);
-  mAvailableBuffers.clear();
-}
-
-std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::obtainPooledBuffer() {
-  std::lock_guard<std::mutex> lock(mPendingLock);
-  while (!mAvailableBuffers.empty()) {
-    auto buffer = mAvailableBuffers.front();
-    mAvailableBuffers.pop_front();
-    if (buffer->getFormat() != mOutputConfig.pixelFormat ||
-        buffer->width() != static_cast<int>(mOutputConfig.width) ||
-        buffer->height() != static_cast<int>(mOutputConfig.height)) {
-      // The decoder changed its output while the frame the buffer holds was out, and the frame of the
-      // new output does not fit in it. The buffer is dropped rather than reused.
-      continue;
-    }
-    // The buffer holds the state of the frame it was given for before, and a frame which the renderer
-    // dropped is marked as discarded: handing that state out with the frame which takes the buffer
-    // would make the renderer drop it as well, so the buffer is cleared before it is used again.
-    buffer->clear();
-    return buffer;
-  }
-  return nullptr;
-}
-
 std::shared_ptr<AVPacketBuffer> WmfVideoDecoder::dequeueInputBuffer() {
-  drainReturnedFrames();
   if (!mConfigured || mInputEndOfStream || mInputDequeued || mInputBuffer == nullptr) {
     return nullptr;
   }
@@ -600,7 +560,7 @@ std::shared_ptr<AVPacketBuffer> WmfVideoDecoder::dequeueInputBuffer() {
   if (!mConfigured || mInputBuffer == nullptr) {
     return nullptr;
   }
-  if (mOutstandingOutputCount >= MAX_OUTSTANDING_FRAMES || mPendingFrames.size() >= MAX_PENDING_FRAMES) {
+  if (mOutstandingOutputCount->load() >= MAX_OUTSTANDING_FRAMES || mPendingFrames.size() >= MAX_PENDING_FRAMES) {
     return nullptr;
   }
   if (mInputsSinceOutput >= MAX_INPUTS_AHEAD) {
@@ -745,19 +705,20 @@ bool WmfVideoDecoder::pushInputSamples() {
   return true;
 }
 
-std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::createEndOfStreamBuffer() {
-  auto buffer = AVPixelBuffer::newFlagsOnlyInstance();
-  buffer->setFlags(AVBufferFlags::kEndOfStream);
+std::shared_ptr<PixelBuffer> WmfVideoDecoder::createEndOfStreamBuffer() {
+  auto buffer = PixelBuffer::createFlagsOnly();
+  if (buffer != nullptr) {
+    buffer->setFlags(PixelBufferFlags::EndOfStream);
+  }
   return buffer;
 }
 
-std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::dequeueOutputBuffer() {
-  drainReturnedFrames();
+std::shared_ptr<PixelBuffer> WmfVideoDecoder::dequeueOutputBuffer() {
   if (!mPendingFrames.empty()) {
     auto frame = std::move(mPendingFrames.front());
     mPendingFrames.pop_front();
     if (!frame->isEndOfStream()) {
-      ++mOutstandingOutputCount;
+      ++(*mOutstandingOutputCount);
     }
     return frame;
   }
@@ -768,13 +729,12 @@ std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::dequeueOutputBuffer() {
   auto frame = std::move(mPendingFrames.front());
   mPendingFrames.pop_front();
   if (!frame->isEndOfStream()) {
-    ++mOutstandingOutputCount;
+    ++(*mOutstandingOutputCount);
   }
   return frame;
 }
 
 void WmfVideoDecoder::fillPendingFrames() {
-  drainReturnedFrames();
   // The frames the decoder holds are taken out of it even while the caller waits for the time of the
   // frame it was given: a decoder whose outputs stay in place buffers the frames of the stream for the
   // reordering, and hands them out in an order that is no longer the order of the stream.
@@ -798,8 +758,7 @@ void WmfVideoDecoder::fillPendingFrames() {
   }
 }
 
-std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::dequeueDecodedFrame() {
-  drainReturnedFrames();
+std::shared_ptr<PixelBuffer> WmfVideoDecoder::dequeueDecodedFrame() {
   if (!mConfigured || !mTransform.isValid()) {
     return nullptr;
   }
@@ -864,13 +823,13 @@ std::shared_ptr<AVPixelBuffer> WmfVideoDecoder::dequeueDecodedFrame() {
       continue;
     }
     if (!isAtLeastOutputStartTime(frameBuffer->timeUs())) {
-      frameBuffer->shouldBeSkipped = true;
+      frameBuffer->addFlag(PixelBufferFlags::Discard);
     }
     return frameBuffer;
   }
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 WmfVideoDecoder::createFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& sample) {
   if (mWidth <= 0 || mHeight <= 0) {
     return nullptr;
@@ -933,60 +892,71 @@ WmfVideoDecoder::createFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& samp
     return plane + static_cast<ptrdiff_t>(sourceRow) * stride;
   };
 
-  std::shared_ptr<AVPixelBuffer> frameBuffer;
-  if (mOutputSubType == MFVideoFormat_NV12) {
-    // The pool can be empty -- on the first frame it always is -- and asking a null buffer what it is would
-    // be a crash rather than the miss that the cast reports.
-    const auto pooled = obtainPooledBuffer();
-    auto nv12 = pooled != nullptr ? pooled->asNV12PixelBuffer() : nullptr;
-    if (nv12 == nullptr || nv12->strideY() != stride) {
-      nv12 = std::make_shared<NV12PixelBuffer>(this, mWidth, mHeight, stride, stride);
+  const bool nv12 = mOutputSubType == MFVideoFormat_NV12;
+  const auto format = nv12 ? PixelFormat::kFormatNV12 : PixelFormat::kFormatI420;
+  auto storage = CpuPixelBufferStorage::create(format, mWidth, mHeight);
+  if (storage == nullptr) {
+    return nullptr;
+  }
+  auto outstanding = mOutstandingOutputCount;
+  storage->setReleaseCallback([outstanding] { releaseFrame(outstanding); });
+  auto frameBuffer = PixelBuffer::create(storage);
+  if (frameBuffer == nullptr) {
+    return nullptr;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard frameLock(frameBuffer);
+  if (!frameLock.lock(PixelBufferLockMode::Write, planes, &planeCount)) {
+    return nullptr;
+  }
+  if (nv12) {
+    if (planeCount < 2 || planes[0].data == nullptr || planes[1].data == nullptr ||
+        planes[0].rowBytes < mWidth || planes[1].rowBytes < mWidth) {
+      return nullptr;
     }
     for (int row = 0; row < mHeight; ++row) {
-      memcpy(nv12->mutableDataY() + static_cast<ptrdiff_t>(row) * nv12->strideY(),
-        rowOf(scanline0, row, mHeight), static_cast<size_t>(stride));
+      std::memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+        rowOf(scanline0, row, mHeight), static_cast<size_t>(mWidth));
     }
     const auto* uvPlane = scanline0 + static_cast<ptrdiff_t>(stride) * mHeight;
+    const auto chromaBytes = static_cast<size_t>((mWidth + 1) / 2) * 2;
     for (int row = 0; row < chromaHeight; ++row) {
-      memcpy(nv12->mutableDataUV() + static_cast<ptrdiff_t>(row) * nv12->strideUV(),
-        rowOf(uvPlane, row, chromaHeight), static_cast<size_t>(stride));
+      std::memcpy(planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes,
+        rowOf(uvPlane, row, chromaHeight), chromaBytes);
     }
-    frameBuffer = std::move(nv12);
   } else {
+    const auto chromaWidth = (mWidth + 1) / 2;
     const auto chromaStride = std::max(1L, stride / 2);
-    const auto pooled = obtainPooledBuffer();
-    auto i420 = pooled != nullptr ? pooled->asI420PixelBuffer() : nullptr;
-    if (i420 == nullptr || i420->strideY() != stride || i420->strideU() != chromaStride) {
-      i420 = std::make_shared<I420PixelBuffer>(this, mWidth, mHeight, stride, chromaStride,
-        chromaStride);
+    if (planeCount < 3 || planes[0].data == nullptr || planes[1].data == nullptr ||
+        planes[2].data == nullptr || planes[0].rowBytes < mWidth ||
+        planes[1].rowBytes < chromaWidth || planes[2].rowBytes < chromaWidth) {
+      return nullptr;
     }
     for (int row = 0; row < mHeight; ++row) {
-      memcpy(i420->mutableDataY() + static_cast<ptrdiff_t>(row) * i420->strideY(),
-        rowOf(scanline0, row, mHeight), static_cast<size_t>(stride));
+      std::memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+        rowOf(scanline0, row, mHeight), static_cast<size_t>(mWidth));
     }
     const auto* uPlane = scanline0 + static_cast<ptrdiff_t>(stride) * mHeight;
     const auto* vPlane = uPlane + static_cast<ptrdiff_t>(chromaStride) * chromaHeight;
     for (int row = 0; row < chromaHeight; ++row) {
-      memcpy(i420->mutableDataU() + static_cast<ptrdiff_t>(row) * i420->strideU(),
-        rowOf(uPlane, row, chromaHeight), static_cast<size_t>(chromaStride));
-      memcpy(i420->mutableDataV() + static_cast<ptrdiff_t>(row) * i420->strideV(),
-        rowOf(vPlane, row, chromaHeight), static_cast<size_t>(chromaStride));
+      std::memcpy(planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes,
+        rowOf(uPlane, row, chromaHeight), static_cast<size_t>(chromaWidth));
+      std::memcpy(planes[2].data + static_cast<ptrdiff_t>(row) * planes[2].rowBytes,
+        rowOf(vPlane, row, chromaHeight), static_cast<size_t>(chromaWidth));
     }
-    frameBuffer = std::move(i420);
   }
 
-  if (frameBuffer != nullptr) {
-    frameBuffer->timeUs(sampleTimeUs(sample));
-    // The samples the transform could not take yet are still ahead of its output, keep them in
-    // the count so that the input of the stream stays bounded.
-    mInputsSinceOutput = static_cast<int>(mPendingInputSamples.size());
-    // The renderers convert the frames to RGB with the color space the decoder negotiated.
-    frameBuffer->setColorInfo(mOutputColorInfo);
-  }
+  frameBuffer->setTimeUs(sampleTimeUs(sample));
+  // The samples the transform could not take yet are still ahead of its output, keep them in
+  // the count so that the input of the stream stays bounded.
+  mInputsSinceOutput = static_cast<int>(mPendingInputSamples.size());
+  // The renderers convert the frames to RGB with the color space the decoder negotiated.
+  frameBuffer->setColorInfo(mOutputColorInfo);
   return frameBuffer;
 }
 
-std::shared_ptr<AVPixelBuffer>
+std::shared_ptr<PixelBuffer>
 WmfVideoDecoder::createHardwareFrameBuffer(const Microsoft::WRL::ComPtr<IMFSample>& sample) {
   if (sample == nullptr) {
     return nullptr;
@@ -1007,19 +977,17 @@ WmfVideoDecoder::createHardwareFrameBuffer(const Microsoft::WRL::ComPtr<IMFSampl
   if (FAILED(dxgiBuffer->GetSubresourceIndex(&subresource))) {
     subresource = 0;
   }
-  // The decoder may pad the coded size (1088 for a 1080 line picture); the frame's extent is the one the
-  // output type negotiated, which the consumer uses to crop and to convert the colour.
-  //
-  // The sample goes into the buffer as well: it is the ticket that keeps the DXGI pool from refilling
-  // this slice with a later picture while the consumer still holds the frame. Keeping the texture alone
-  // is not enough - that is the whole array, and it stays valid.
-  auto frame = std::make_shared<WmfHardwarePixelBuffer>(mBufferOwnerState, sample, std::move(texture), subresource,
-    mWidth, mHeight,
-    mOutputSubType == MFVideoFormat_P010 ? WmfHardwarePixelBuffer::TextureFormat::kP010
-                                         : WmfHardwarePixelBuffer::TextureFormat::kNv12);
-  frame->timeUs(sampleTimeUs(sample));
-  mInputsSinceOutput = static_cast<int>(mPendingInputSamples.size());
-  frame->setColorInfo(mOutputColorInfo);
+  // The sample stays alive through the frame storage's release callback: it is the ticket that keeps
+  // the DXGI pool from refilling this slice while the consumer still holds the frame.
+  const auto format = mOutputSubType == MFVideoFormat_P010 ? PixelFormat::kFormatP010
+                                                          : PixelFormat::kFormatNV12;
+  auto outstanding = mOutstandingOutputCount;
+  auto frame = createD3D11PixelBuffer(texture.Get(), mWidth, mHeight, format, mOutputColorInfo,
+    sampleTimeUs(sample), [outstanding, sample] { releaseFrame(outstanding); });
+  if (frame != nullptr) {
+    frame->setColorInfo(mOutputColorInfo);
+    mInputsSinceOutput = static_cast<int>(mPendingInputSamples.size());
+  }
   return frame;
 }
 
@@ -1031,54 +999,22 @@ int64_t WmfVideoDecoder::sampleTimeUs(const Microsoft::WRL::ComPtr<IMFSample>& s
   return time / 10; // 100ns to us
 }
 
-void WmfVideoDecoder::releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer,
+void WmfVideoDecoder::releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer,
   const bool render) {
+  static_cast<void>(outputBuffer);
   static_cast<void>(render);
-  if (outputBuffer) {
-    // The buffer returns to this decoder through recycleBuffer, which releases its outstanding
-    // output slot.
-    outputBuffer->release();
-  }
+  // The last handle's storage release callback returns the slice and decrements the outstanding
+  // count; an explicit release must not do either while the consumer may still hold the frame.
 }
 
-void WmfVideoDecoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) {
-  if (!frameBuffer) {
+void WmfVideoDecoder::releaseFrame(const std::shared_ptr<std::atomic_int>& outstanding) {
+  if (outstanding == nullptr) {
     return;
   }
-  if (std::dynamic_pointer_cast<HardwarePixelBuffer>(frameBuffer) != nullptr) {
-    // The render thread returns a hardware surface here; the decoder thread may be blocked waiting
-    // for that slot, so the outstanding count is released now rather than on the next input dequeue.
-    if (mOutstandingOutputCount > 0) {
-      --mOutstandingOutputCount;
-    }
-    {
-      std::lock_guard<std::mutex> lock(mReturnedMutex);
-      mReturnedFrames.push_back(std::move(frameBuffer));
-    }
-    return;
+  auto count = outstanding->load(std::memory_order_relaxed);
+  while (count > 0 &&
+         !outstanding->compare_exchange_weak(count, count - 1, std::memory_order_relaxed)) {
   }
-  if (mOutstandingOutputCount > 0) {
-    --mOutstandingOutputCount;
-  }
-  if (frameBuffer->getFormat() != mOutputConfig.pixelFormat ||
-      frameBuffer->width() != static_cast<int>(mOutputConfig.width) ||
-      frameBuffer->height() != static_cast<int>(mOutputConfig.height)) {
-    return;
-  }
-  std::lock_guard<std::mutex> lock(mPendingLock);
-  if (mAvailableBuffers.size() < MAX_POOLED_BUFFERS) {
-    mAvailableBuffers.push_back(std::move(frameBuffer));
-  }
-}
-
-void WmfVideoDecoder::drainReturnedFrames() {
-  std::deque<std::shared_ptr<AVPixelBuffer>> returned;
-  {
-    std::lock_guard<std::mutex> lock(mReturnedMutex);
-    returned.swap(mReturnedFrames);
-  }
-  // The outstanding count was released in recycleBuffer for a hardware surface, because the render
-  // thread can return one while the decoder thread is blocked on the count.
 }
 
 void WmfVideoDecoder::signalEndOfInputStream() {

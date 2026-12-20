@@ -87,38 +87,55 @@ std::shared_ptr<MediaFormat> createH264Format() {
   return format;
 }
 
-bool fillFrame(const std::shared_ptr<AVPixelBuffer>& target, const int index) {
+bool fillFrame(const std::shared_ptr<PixelBuffer>& target, const int index) {
   auto source = generateI420Frame(WIDTH, HEIGHT, index);
-  if (target->getFormat() == PixelFormat::kFormatI420) {
-    auto i420 = target->asI420PixelBuffer();
-    if (i420 == nullptr) {
+  if (target == nullptr || source == nullptr) {
+    return false;
+  }
+  const auto format = target->format();
+  PixelBufferPlane sourcePlanes[4] = {};
+  PixelBufferPlane targetPlanes[4] = {};
+  uint32_t sourceCount = 0;
+  uint32_t targetCount = 0;
+  PixelBufferLockGuard sourceLock(source);
+  if (!sourceLock.lock(PixelBufferLockMode::Read, sourcePlanes, &sourceCount) ||
+      sourceCount < 3) {
+    return false;
+  }
+  PixelBufferLockGuard targetLock(target);
+  if (!targetLock.lock(PixelBufferLockMode::Write, targetPlanes, &targetCount)) {
+    return false;
+  }
+  if (format == PixelFormat::kFormatI420) {
+    if (targetCount < 3) {
       return false;
     }
     for (int row = 0; row < HEIGHT; ++row) {
-      memcpy(i420->mutableDataY() + static_cast<ptrdiff_t>(row) * i420->strideY(),
-        source->dataY() + static_cast<ptrdiff_t>(row) * source->strideY(), WIDTH);
+      memcpy(targetPlanes[0].data + static_cast<ptrdiff_t>(row) * targetPlanes[0].rowBytes,
+        sourcePlanes[0].data + static_cast<ptrdiff_t>(row) * sourcePlanes[0].rowBytes, WIDTH);
     }
-    for (int row = 0; row < source->chromaHeight(); ++row) {
-      memcpy(i420->mutableDataU() + static_cast<ptrdiff_t>(row) * i420->strideU(),
-        source->dataU() + static_cast<ptrdiff_t>(row) * source->strideU(), source->chromaWidth());
-      memcpy(i420->mutableDataV() + static_cast<ptrdiff_t>(row) * i420->strideV(),
-        source->dataV() + static_cast<ptrdiff_t>(row) * source->strideV(), source->chromaWidth());
+    for (int row = 0; row < (HEIGHT + 1) / 2; ++row) {
+      memcpy(targetPlanes[1].data + static_cast<ptrdiff_t>(row) * targetPlanes[1].rowBytes,
+        sourcePlanes[1].data + static_cast<ptrdiff_t>(row) * sourcePlanes[1].rowBytes,
+        (WIDTH + 1) / 2);
+      memcpy(targetPlanes[2].data + static_cast<ptrdiff_t>(row) * targetPlanes[2].rowBytes,
+        sourcePlanes[2].data + static_cast<ptrdiff_t>(row) * sourcePlanes[2].rowBytes,
+        (WIDTH + 1) / 2);
     }
     return true;
   }
-  auto nv12 = target->asNV12PixelBuffer();
-  if (nv12 == nullptr) {
+  if (format != PixelFormat::kFormatNV12 || targetCount < 2) {
     return false;
   }
   for (int row = 0; row < HEIGHT; ++row) {
-    memcpy(nv12->mutableDataY() + static_cast<ptrdiff_t>(row) * nv12->strideY(),
-      source->dataY() + static_cast<ptrdiff_t>(row) * source->strideY(), WIDTH);
+    memcpy(targetPlanes[0].data + static_cast<ptrdiff_t>(row) * targetPlanes[0].rowBytes,
+      sourcePlanes[0].data + static_cast<ptrdiff_t>(row) * sourcePlanes[0].rowBytes, WIDTH);
   }
-  for (int row = 0; row < source->chromaHeight(); ++row) {
-    const auto* u = source->dataU() + static_cast<ptrdiff_t>(row) * source->strideU();
-    const auto* v = source->dataV() + static_cast<ptrdiff_t>(row) * source->strideV();
-    auto* uv = nv12->mutableDataUV() + static_cast<ptrdiff_t>(row) * nv12->strideUV();
-    for (int column = 0; column < source->chromaWidth(); ++column) {
+  for (int row = 0; row < (HEIGHT + 1) / 2; ++row) {
+    const auto* u = sourcePlanes[1].data + static_cast<ptrdiff_t>(row) * sourcePlanes[1].rowBytes;
+    const auto* v = sourcePlanes[2].data + static_cast<ptrdiff_t>(row) * sourcePlanes[2].rowBytes;
+    auto* uv = targetPlanes[1].data + static_cast<ptrdiff_t>(row) * targetPlanes[1].rowBytes;
+    for (int column = 0; column < (WIDTH + 1) / 2; ++column) {
       uv[column * 2] = u[column];
       uv[column * 2 + 1] = v[column];
     }
@@ -162,7 +179,7 @@ bool encodeFrames(std::vector<EncodedPacket>& packets, std::shared_ptr<MediaForm
   };
 
   for (int index = 0; index < FRAME_COUNT; ++index) {
-    std::shared_ptr<AVPixelBuffer> input;
+    std::shared_ptr<PixelBuffer> input;
     int guard = 0;
     while (input == nullptr && guard++ < 1000) {
       input = encoder->dequeueInputBuffer();
@@ -173,7 +190,7 @@ bool encodeFrames(std::vector<EncodedPacket>& packets, std::shared_ptr<MediaForm
     if (input == nullptr || !fillFrame(input, index)) {
       return false;
     }
-    input->timeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / FRAME_RATE);
+    input->setTimeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / FRAME_RATE);
     encoder->queueInputBuffer(input);
     drain();
   }
@@ -360,7 +377,6 @@ int64_t decodeFrames(VideoDecoder* decoder, const std::vector<EncodedPacket>& pa
         break;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
       if (outWidth != nullptr) {
@@ -370,7 +386,6 @@ int64_t decodeFrames(VideoDecoder* decoder, const std::vector<EncodedPacket>& pa
         *outHeight = output->height();
       }
       frames++;
-      output->release();
     }
     return false;
   };
@@ -429,7 +444,6 @@ void decodeFramesWithDroppedFrames(VideoDecoder* decoder, const std::vector<Enco
         return false;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
       if (output->isDiscard()) {
@@ -485,14 +499,17 @@ void decodeFramesWithDroppedFrames(VideoDecoder* decoder, const std::vector<Enco
  * decoder that returns a texture without a picture leaves the plane at the driver's fill value, which
  * makes the variance zero; the hardware-frame tests are the place that catches it.
  */
-bool readLumaStats(HardwarePixelBuffer* hardware, double* variance, double* mean) {
-  if (hardware == nullptr || variance == nullptr || mean == nullptr) {
+bool readLumaStats(const std::shared_ptr<PixelBuffer>& frame, double* variance, double* mean) {
+  if (frame == nullptr || variance == nullptr || mean == nullptr) {
     return false;
   }
-  auto* texture = static_cast<ID3D11Texture2D*>(hardware->getNativeTexture());
-  if (texture == nullptr) {
+  void* handle = nullptr;
+  uint32_t subresource = 0;
+  if (!frame->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &handle, &subresource) ||
+      handle == nullptr) {
     return false;
   }
+  auto* texture = static_cast<ID3D11Texture2D*>(handle);
   ComPtr<ID3D11Device> device;
   texture->GetDevice(&device);
   if (device == nullptr) {
@@ -512,8 +529,7 @@ bool readLumaStats(HardwarePixelBuffer* hardware, double* variance, double* mean
   if (FAILED(device->CreateTexture2D(&description, nullptr, &staging)) || staging == nullptr) {
     return false;
   }
-  context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, texture,
-    hardware->getSubresource(), nullptr);
+  context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, texture, subresource, nullptr);
   D3D11_MAPPED_SUBRESOURCE mapped{};
   if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
     return false;
@@ -565,18 +581,20 @@ TEST(WmfVideoCodec, DecodesIntoDirect3D11Textures) {
         return false;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
       ++decodedFrames;
-      if (const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(output);
-          hardware != nullptr) {
+      if (output->info().storage == PixelBufferStorageType::D3D11Texture) {
         ++hardwareFrames;
         // The frame has to carry a texture of the device the caller handed in, in the format the decoder
         // negotiated. The pixels are checked further up the stack: `GpuVideoHardwareFrameSourceTest`
         // converts a decoded frame and reads it back, which proves the texture is readable and correctly
         // described, whereas a CPU-side copy here would only repeat the decoder's own work.
-        auto* texture = static_cast<ID3D11Texture2D*>(hardware->getNativeTexture());
+        void* handle = nullptr;
+        uint32_t subresource = 0;
+        EXPECT_TRUE(output->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &handle,
+          &subresource));
+        auto* texture = static_cast<ID3D11Texture2D*>(handle);
         EXPECT_NE(nullptr, texture);
         if (texture != nullptr) {
           Microsoft::WRL::ComPtr<ID3D11Device> textureDevice;
@@ -585,15 +603,13 @@ TEST(WmfVideoCodec, DecodesIntoDirect3D11Textures) {
           D3D11_TEXTURE2D_DESC description{};
           texture->GetDesc(&description);
           EXPECT_EQ(DXGI_FORMAT_NV12, description.Format);
-          EXPECT_EQ(HardwarePixelBuffer::TextureFormat::kNv12, hardware->getTextureFormat());
-          EXPECT_EQ(PixelFormat::kFormatNV12, hardware->getFormat());
-          EXPECT_LT(hardware->getSubresource(), description.ArraySize);
+          EXPECT_EQ(PixelFormat::kFormatNV12, output->format());
+          EXPECT_LT(subresource, description.ArraySize);
           if (description.Format == DXGI_FORMAT_NV12) {
             ++textureFrames;
           }
         }
       }
-      output->release();
     }
     return false;
   };
@@ -636,7 +652,7 @@ TEST(WmfVideoCodec, DecodesIntoDirect3D11Textures) {
     GTEST_SKIP() << "this decoder produced CPU frames only, the hardware path is not available";
   }
   EXPECT_GE(hardwareFrames, decodedFrames - 1);
-  // Every frame that arrived as a `HardwarePixelBuffer` has to hold an NV12 texture; a frame that claimed
+  // Every hardware frame has to hold an NV12 texture; a frame that claimed
   // to be hardware and carried something else would reach the converter with a format it cannot read.
   EXPECT_EQ(hardwareFrames, textureFrames);
 }
@@ -686,16 +702,17 @@ TEST(D3D11VAVideoCodec, DecodesIntoDirect3D11Textures) {
         return false;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
       ++decodedFrames;
-      if (const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(output);
-          hardware != nullptr) {
+      if (output->info().storage == PixelBufferStorageType::D3D11Texture) {
         ++hardwareFrames;
-        EXPECT_EQ(HardwarePixelBuffer::TextureFormat::kNv12, hardware->getTextureFormat());
-        EXPECT_EQ(PixelFormat::kFormatNV12, hardware->getFormat());
-        auto* texture = static_cast<ID3D11Texture2D*>(hardware->getNativeTexture());
+        EXPECT_EQ(PixelFormat::kFormatNV12, output->format());
+        void* handle = nullptr;
+        uint32_t subresource = 0;
+        EXPECT_TRUE(output->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &handle,
+          &subresource));
+        auto* texture = static_cast<ID3D11Texture2D*>(handle);
         EXPECT_NE(nullptr, texture);
         if (texture != nullptr) {
           ComPtr<ID3D11Device> textureDevice;
@@ -704,16 +721,15 @@ TEST(D3D11VAVideoCodec, DecodesIntoDirect3D11Textures) {
           D3D11_TEXTURE2D_DESC description{};
           texture->GetDesc(&description);
           EXPECT_EQ(DXGI_FORMAT_NV12, description.Format);
-          EXPECT_LT(hardware->getSubresource(), description.ArraySize);
+          EXPECT_LT(subresource, description.ArraySize);
           if (!pixelsChecked) {
             pixelsChecked = true;
-            if (!readLumaStats(hardware.get(), &firstVariance, &firstMean)) {
+            if (!readLumaStats(output, &firstVariance, &firstMean)) {
               firstVariance = -1.0;
             }
           }
         }
       }
-      output->release();
     }
   };
 
@@ -789,25 +805,26 @@ TEST(D3D11VAVideoCodec, ProcessFormatConvertsToBgra) {
         return false;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
-      if (const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(output);
-          hardware != nullptr) {
+      if (output->info().storage == PixelBufferStorageType::D3D11Texture) {
         ++hardwareFrames;
-        if (hardware->getTextureFormat() == HardwarePixelBuffer::TextureFormat::kRgba &&
-            hardware->getFormat() == PixelFormat::kFormatBGRA) {
-          auto* texture = static_cast<ID3D11Texture2D*>(hardware->getNativeTexture());
-          if (texture != nullptr) {
-            D3D11_TEXTURE2D_DESC description{};
-            texture->GetDesc(&description);
-            if (description.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
-              ++bgraFrames;
+        if (output->format() == PixelFormat::kFormatBGRA) {
+          void* handle = nullptr;
+          uint32_t subresource = 0;
+          if (output->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &handle,
+                &subresource) && handle != nullptr) {
+            auto* texture = static_cast<ID3D11Texture2D*>(handle);
+            if (texture != nullptr) {
+              D3D11_TEXTURE2D_DESC description{};
+              texture->GetDesc(&description);
+              if (description.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+                ++bgraFrames;
+              }
             }
           }
         }
       }
-      output->release();
     }
   };
 

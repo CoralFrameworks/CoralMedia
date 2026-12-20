@@ -53,9 +53,9 @@ public:
   void queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
       const std::shared_ptr<CryptoInfo>& cryptoInfo) override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueOutputBuffer() override;
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& frameBuffer, bool render) override;
+  void releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& frameBuffer, bool render) override;
 
   void signalEndOfInputStream() override;
 

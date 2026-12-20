@@ -52,54 +52,82 @@ struct Packet {
   bool keyFrame = false;
 };
 
-std::shared_ptr<I420PixelBuffer> generateFrame(const int index) {
-  auto frame = std::make_shared<I420PixelBuffer>(WIDTH, HEIGHT);
+std::shared_ptr<PixelBuffer> generateFrame(const int index) {
+  auto frame = PixelBuffer::createCpu(PixelFormat::kFormatI420, WIDTH, HEIGHT);
+  if (frame == nullptr) {
+    return nullptr;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  if (!frame->lock(PixelBufferLockMode::Write, planes, &planeCount) || planeCount < 3) {
+    return nullptr;
+  }
   for (int row = 0; row < HEIGHT; ++row) {
-    auto* rowData = frame->mutableDataY() + static_cast<ptrdiff_t>(row) * frame->strideY();
+    auto* rowData = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
     for (int column = 0; column < WIDTH; ++column) {
       rowData[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
     }
   }
-  for (int row = 0; row < frame->chromaHeight(); ++row) {
-    auto* u = frame->mutableDataU() + static_cast<ptrdiff_t>(row) * frame->strideU();
-    auto* v = frame->mutableDataV() + static_cast<ptrdiff_t>(row) * frame->strideV();
-    for (int column = 0; column < frame->chromaWidth(); ++column) {
+  const int chromaWidth = (WIDTH + 1) / 2;
+  const int chromaHeight = (HEIGHT + 1) / 2;
+  for (int row = 0; row < chromaHeight; ++row) {
+    auto* u = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+    auto* v = planes[2].data + static_cast<ptrdiff_t>(row) * planes[2].rowBytes;
+    for (int column = 0; column < chromaWidth; ++column) {
       u[column] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
       v[column] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
     }
   }
+  frame->unlock();
   return frame;
 }
 
-void fillFrame(const std::shared_ptr<AVPixelBuffer>& target, const std::shared_ptr<I420PixelBuffer>& source) {
-  if (target->getFormat() == PixelFormat::kFormatI420) {
-    auto i420 = target->asI420PixelBuffer();
-    for (int row = 0; row < HEIGHT; ++row) {
-      memcpy(i420->mutableDataY() + static_cast<ptrdiff_t>(row) * i420->strideY(),
-        source->dataY() + static_cast<ptrdiff_t>(row) * source->strideY(), WIDTH);
-    }
-    for (int row = 0; row < source->chromaHeight(); ++row) {
-      memcpy(i420->mutableDataU() + static_cast<ptrdiff_t>(row) * i420->strideU(),
-        source->dataU() + static_cast<ptrdiff_t>(row) * source->strideU(), source->chromaWidth());
-      memcpy(i420->mutableDataV() + static_cast<ptrdiff_t>(row) * i420->strideV(),
-        source->dataV() + static_cast<ptrdiff_t>(row) * source->strideV(), source->chromaWidth());
-    }
+void fillFrame(const std::shared_ptr<PixelBuffer>& target,
+    const std::shared_ptr<PixelBuffer>& source) {
+  if (target == nullptr || source == nullptr) {
     return;
   }
-  auto nv12 = target->asNV12PixelBuffer();
-  for (int row = 0; row < HEIGHT; ++row) {
-    memcpy(nv12->mutableDataY() + static_cast<ptrdiff_t>(row) * nv12->strideY(),
-      source->dataY() + static_cast<ptrdiff_t>(row) * source->strideY(), WIDTH);
+  PixelBufferPlane sourcePlanes[4] = {};
+  PixelBufferPlane targetPlanes[4] = {};
+  uint32_t sourceCount = 0;
+  uint32_t targetCount = 0;
+  if (!source->lock(PixelBufferLockMode::Read, sourcePlanes, &sourceCount) || sourceCount < 3) {
+    return;
   }
-  for (int row = 0; row < source->chromaHeight(); ++row) {
-    const auto* u = source->dataU() + static_cast<ptrdiff_t>(row) * source->strideU();
-    const auto* v = source->dataV() + static_cast<ptrdiff_t>(row) * source->strideV();
-    auto* uv = nv12->mutableDataUV() + static_cast<ptrdiff_t>(row) * nv12->strideUV();
-    for (int column = 0; column < source->chromaWidth(); ++column) {
-      uv[column * 2] = u[column];
-      uv[column * 2 + 1] = v[column];
+  if (!target->lock(PixelBufferLockMode::Write, targetPlanes, &targetCount)) {
+    source->unlock();
+    return;
+  }
+  const int chromaWidth = (WIDTH + 1) / 2;
+  const int chromaHeight = (HEIGHT + 1) / 2;
+  if (target->format() == PixelFormat::kFormatI420 && targetCount >= 3) {
+    for (int row = 0; row < HEIGHT; ++row) {
+      memcpy(targetPlanes[0].data + static_cast<ptrdiff_t>(row) * targetPlanes[0].rowBytes,
+        sourcePlanes[0].data + static_cast<ptrdiff_t>(row) * sourcePlanes[0].rowBytes, WIDTH);
+    }
+    for (int row = 0; row < chromaHeight; ++row) {
+      memcpy(targetPlanes[1].data + static_cast<ptrdiff_t>(row) * targetPlanes[1].rowBytes,
+        sourcePlanes[1].data + static_cast<ptrdiff_t>(row) * sourcePlanes[1].rowBytes, chromaWidth);
+      memcpy(targetPlanes[2].data + static_cast<ptrdiff_t>(row) * targetPlanes[2].rowBytes,
+        sourcePlanes[2].data + static_cast<ptrdiff_t>(row) * sourcePlanes[2].rowBytes, chromaWidth);
+    }
+  } else if (target->format() == PixelFormat::kFormatNV12 && targetCount >= 2) {
+    for (int row = 0; row < HEIGHT; ++row) {
+      memcpy(targetPlanes[0].data + static_cast<ptrdiff_t>(row) * targetPlanes[0].rowBytes,
+        sourcePlanes[0].data + static_cast<ptrdiff_t>(row) * sourcePlanes[0].rowBytes, WIDTH);
+    }
+    for (int row = 0; row < chromaHeight; ++row) {
+      const auto* u = sourcePlanes[1].data + static_cast<ptrdiff_t>(row) * sourcePlanes[1].rowBytes;
+      const auto* v = sourcePlanes[2].data + static_cast<ptrdiff_t>(row) * sourcePlanes[2].rowBytes;
+      auto* uv = targetPlanes[1].data + static_cast<ptrdiff_t>(row) * targetPlanes[1].rowBytes;
+      for (int column = 0; column < chromaWidth; ++column) {
+        uv[column * 2] = u[column];
+        uv[column * 2 + 1] = v[column];
+      }
     }
   }
+  target->unlock();
+  source->unlock();
 }
 
 } // namespace anonymous
@@ -151,7 +179,7 @@ int main(int argc, char** argv) {
   };
 
   for (int index = 0; index < FRAME_COUNT; ++index) {
-    std::shared_ptr<AVPixelBuffer> input;
+    std::shared_ptr<PixelBuffer> input;
     int guard = 0;
     while (input == nullptr && guard++ < 1000) {
       input = encoder->dequeueInputBuffer();
@@ -164,7 +192,7 @@ int main(int argc, char** argv) {
       break;
     }
     fillFrame(input, generateFrame(index));
-    input->timeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / FRAME_RATE);
+    input->setTimeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / FRAME_RATE);
     encoder->queueInputBuffer(input);
     drain();
   }
@@ -207,15 +235,13 @@ int main(int argc, char** argv) {
         return false;
       }
       if (output->isEndOfStream()) {
-        output->release();
         return true;
       }
       if (frames == 0) {
         printf("the decoded frame format is %s %dx%d\n",
-          convertToText(output->getFormat()), output->width(), output->height());
+          convertToText(output->format()), output->width(), output->height());
       }
       frames++;
-      output->release();
     }
   };
 

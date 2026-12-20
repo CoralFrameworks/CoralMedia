@@ -36,8 +36,7 @@ namespace {
 class IOSurfacePixelBufferStorage final : public PixelBufferStorage {
 public:
   IOSurfacePixelBufferStorage(CVPixelBufferRef pixelBuffer, const int width, const int height,
-      const PixelFormat format, const ColorInfo& color, const int64_t timeUs,
-      std::function<void()> release)
+      const PixelFormat format, std::function<void()> release)
     : mPixelBuffer(pixelBuffer),
       mRelease(std::move(release)) {
     if (mPixelBuffer != nullptr) {
@@ -54,12 +53,10 @@ public:
     if (!isPlanar()) {
       mInfo.capabilities = mInfo.capabilities | PixelBufferStorageCapability::CpuWrite;
     }
-    mInfo.color = color;
-    mInfo.timeUs = timeUs;
   }
 
   ~IOSurfacePixelBufferStorage() override {
-    releaseOwned();
+    release();
     if (mPixelBuffer != nullptr) {
       CFRelease(mPixelBuffer);
       mPixelBuffer = nullptr;
@@ -171,8 +168,13 @@ std::shared_ptr<PixelBuffer> createIOSurfacePixelBuffer(CVPixelBufferRef pixelBu
       format != PixelFormat::kFormatRGBA16F) {
     return nullptr;
   }
-  return PixelBuffer::create(std::make_shared<IOSurfacePixelBufferStorage>(pixelBuffer, width,
-    height, format, color, timeUs, std::move(release)));
+  auto handle = PixelBuffer::create(std::make_shared<IOSurfacePixelBufferStorage>(pixelBuffer,
+    width, height, format, std::move(release)));
+  if (handle != nullptr) {
+    handle->setColorInfo(color);
+    handle->setTimeUs(timeUs);
+  }
+  return handle;
 }
 
 } // namespace coral

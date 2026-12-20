@@ -18,9 +18,10 @@
 
 #include "WmfMediaUtils.h"
 
-#include <coral/codec/HardwareVideo.h>
 #include <coral/codec/MediaCodecFactory.h>
 #include <coral/media/Definitions.h>
+#include <coral/media/PixelBufferD3D11.h>
+#include <coral/media/PixelBuffer.h>
 #include <minilog/log.h>
 
 #include <codecapi.h>
@@ -55,44 +56,6 @@ constexpr LONGLONG kHundredNanosecondsPerSecond = 10'000'000;
 bool subtypeFor(const VideoCodecType type, GUID& subtype) {
   return WmfMediaUtils::videoCodecTypeToSubtype(type, subtype);
 }
-
-/** One texture in the encoder input pool, exposed through the same abstraction a decoder uses. */
-class EncoderInputBuffer final : public HardwarePixelBuffer,
-                                 public std::enable_shared_from_this<EncoderInputBuffer> {
-public:
-  EncoderInputBuffer(Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, const int width,
-      const int height, const bool p010 = false)
-    : mTexture(std::move(texture)), mWidth(width), mHeight(height), mP010(p010) {
-  }
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return mP010 ? PixelFormat::kFormatP010 : PixelFormat::kFormatBGRA;
-  }
-
-  [[nodiscard]] int width() const override { return mWidth; }
-  [[nodiscard]] int height() const override { return mHeight; }
-  [[nodiscard]] void* getNativeTexture() const override {
-    return const_cast<ID3D11Texture2D*>(mTexture.Get());
-  }
-  [[nodiscard]] uint32_t getSubresource() const override { return 0; }
-  [[nodiscard]] TextureFormat getTextureFormat() const override {
-    return mP010 ? TextureFormat::kP010 : TextureFormat::kRgba;
-  }
-
-  void release() override {
-    // The encoder owns the texture; the pool slot is recycled by dequeueInputBuffer().
-  }
-
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override { return shared_from_this(); }
-
-  std::shared_ptr<PixelBuffer> asPixelBufferHandle() override { return nullptr; }
-
-private:
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> mTexture;
-  int mWidth = 0;
-  int mHeight = 0;
-  bool mP010 = false;
-};
 
 Microsoft::WRL::ComPtr<IMFTransform> activateHardwareEncoder(const GUID& subtype) {
   MFT_REGISTER_TYPE_INFO output{ MFMediaType_Video, subtype };
@@ -241,8 +204,10 @@ bool WmfHardwareVideoEncoder::configure(const std::shared_ptr<MediaFormat>& form
       release();
       return false;
     }
-    slot.buffer = std::make_shared<EncoderInputBuffer>(slot.texture, mWidth, mHeight, mInputP010);
+    slot.buffer = createD3D11PixelBuffer(slot.texture.Get(), mWidth, mHeight,
+      mInputP010 ? PixelFormat::kFormatP010 : PixelFormat::kFormatBGRA);
     if (slot.buffer == nullptr) {
+      MINILOG_ERROR("the hardware encoder could not wrap its input texture");
       release();
       return false;
     }
@@ -503,7 +468,7 @@ bool WmfHardwareVideoEncoder::queueHardwareTexture(void* const texture, const in
   return true;
 }
 
-std::shared_ptr<AVPixelBuffer> WmfHardwareVideoEncoder::dequeueInputBuffer() {
+std::shared_ptr<PixelBuffer> WmfHardwareVideoEncoder::dequeueInputBuffer() {
   const std::lock_guard<std::mutex> lock(mMutex);
   if (!mConfigured || mEndOfStream) {
     return nullptr;
@@ -514,7 +479,10 @@ std::shared_ptr<AVPixelBuffer> WmfHardwareVideoEncoder::dequeueInputBuffer() {
     for (InputSlot& slot: mInputSlots) {
       if (!slot.inFlight) {
         slot.inFlight = true;
-        slot.buffer->timeUs(Definitions::kTimeUnset);
+        slot.buffer->setTimeUs(Definitions::kTimeUnset);
+        slot.buffer->setDurationUs(0);
+        slot.buffer->setFlags(PixelBufferFlags::None);
+        slot.buffer->setSkippedOutputBufferCount(0);
         return slot.buffer;
       }
     }
@@ -527,7 +495,7 @@ std::shared_ptr<AVPixelBuffer> WmfHardwareVideoEncoder::dequeueInputBuffer() {
   }
 }
 
-void WmfHardwareVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) {
+void WmfHardwareVideoEncoder::queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) {
   if (inputBuffer == nullptr) {
     return;
   }
@@ -535,26 +503,27 @@ void WmfHardwareVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> in
     signalEndOfInputStream();
     return;
   }
-  auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(inputBuffer);
-  if (hardware == nullptr) {
-    MINILOG_WARN("the hardware encoder received a CPU buffer; it needs a HardwarePixelBuffer");
+  void* texture = nullptr;
+  uint32_t subresource = 0;
+  if (!inputBuffer->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &texture,
+        &subresource) || texture == nullptr) {
+    MINILOG_WARN("the hardware encoder received a frame without a D3D11 texture");
     return;
   }
   const int64_t timeUs = inputBuffer->timeUs() != Definitions::kTimeUnset
                            ? inputBuffer->timeUs()
                            : mNextInputTimeUs;
-  queueHardwareTexture(hardware->getNativeTexture(), timeUs);
+  queueHardwareTexture(texture, timeUs);
 }
 
 void WmfHardwareVideoEncoder::recycleInputBuffer(
-    const std::shared_ptr<AVPixelBuffer>& inputBuffer) {
-  const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(inputBuffer);
-  if (hardware == nullptr) {
+    const std::shared_ptr<PixelBuffer>& inputBuffer) {
+  if (inputBuffer == nullptr) {
     return;
   }
   const std::lock_guard<std::mutex> lock(mMutex);
   for (InputSlot& slot: mInputSlots) {
-    if (slot.texture.Get() == hardware->getNativeTexture()) {
+    if (slot.buffer == inputBuffer) {
       slot.inFlight = false;
       return;
     }

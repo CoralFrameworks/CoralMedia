@@ -65,6 +65,7 @@ if (ANDROID)
       ${CMAKE_CURRENT_SOURCE_DIR}/android/MediaCodecVideoDecoder.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/android/MediaCodecVideoDecoder.h
       ${CMAKE_CURRENT_SOURCE_DIR}/android/MediaCodecVideoEncoder.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/android/PixelBufferAndroidCopy.h
       ${CMAKE_CURRENT_SOURCE_DIR}/android/MediaCodecVideoEncoder.h
       ${CMAKE_CURRENT_SOURCE_DIR}/android/MediaExtractor.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/android/MediaExtractor.h
@@ -103,8 +104,6 @@ if (APPLE)
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinAudioFileReader.h
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinAudioFileWriter.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinAudioFileWriter.h
-      ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinHardwarePixelBuffer.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinHardwarePixelBuffer.h
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinMediaUtils.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinMediaUtils.h
       ${CMAKE_CURRENT_SOURCE_DIR}/darwin/DarwinVideoDecoder.cpp
@@ -120,8 +119,6 @@ endif ()
 
 if (WIN32)
   list(APPEND SRCS
-      ${CMAKE_CURRENT_SOURCE_DIR}/win/D3D11VAHardwarePixelBuffer.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/win/D3D11VAHardwarePixelBuffer.h
       ${CMAKE_CURRENT_SOURCE_DIR}/win/D3D11VAVideoDecoder.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/win/D3D11VAVideoDecoder.h
       ${CMAKE_CURRENT_SOURCE_DIR}/win/H264DxvaParser.cpp
@@ -144,8 +141,6 @@ if (WIN32)
       ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfMediaUtils.h
       ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfTransform.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfTransform.h
-      ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfHardwarePixelBuffer.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfHardwarePixelBuffer.h
       ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfHardwareVideoEncoder.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfHardwareVideoEncoder.h
       ${CMAKE_CURRENT_SOURCE_DIR}/win/WmfVideoDecoder.cpp

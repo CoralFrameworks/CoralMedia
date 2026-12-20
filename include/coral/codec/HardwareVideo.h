@@ -50,53 +50,6 @@ public:
   [[nodiscard]] virtual void* getNativeDevice() const = 0;
 };
 
-/**
- * A decoded frame that lives in a platform texture.
- *
- * The texture belongs to the decoder's pool. The buffer holds a reference to it, so the frame stays valid
- * until the last reference is released and the pool can only reuse the surface afterwards; a consumer that
- * wants to keep the pixels must copy them or keep the buffer, which is exactly the trade a zero-copy path
- * makes.
- *
- * `getFormat()` reports the format the *texture* holds (NV12 for every hardware decoder), not RGBA: the
- * conversion is the consumer's job, and `GpuVideoHardwareFrameSource` is the one that does it for the
- * video pipeline.
- */
-class HardwarePixelBuffer : public AVPixelBuffer {
-public:
-  /** How the platform texture stores the picture. */
-  enum class TextureFormat : uint8_t {
-    /** A single NV12 texture: plane 0 is luma, plane 1 the interleaved chroma. */
-    kNv12,
-    /** `R8G8B8A8_UNORM`. */
-    kRgba,
-    /** 10-bit bi-planar 4:2:0: `R16_UNORM` luma and `R16G16_UNORM` chroma. */
-    kP010,
-  };
-
-  /**
-   * The platform texture, valid for as long as this buffer is.
-   *
-   * Windows: an `ID3D11Texture2D*`. It is borrowed, not owned: the buffer keeps the reference the decoder
-   * pool gave it.
-   *
-   * macOS/iOS: a `CVPixelBufferRef` (an `IOSurface` backed bi-planar 4:2:0 pixel buffer), which is what a
-   * `CVMetalTextureCache` or a `CVOpenGLTextureCache` imports. It is borrowed in the same way: the buffer
-   * keeps its own reference.
-   */
-  [[nodiscard]] virtual void* getNativeTexture() const = 0;
-
-  /**
-   * Which subresource of that texture holds this frame.
-   *
-   * A decoder allocates a texture *array* and writes one slice per frame, so the pair
-   * (texture, subresource) is what names a frame; 0 is the common case for a plain texture.
-   */
-  [[nodiscard]] virtual uint32_t getSubresource() const = 0;
-
-  [[nodiscard]] virtual TextureFormat getTextureFormat() const = 0;
-};
-
 } // namespace coral
 
 #endif // CORAL_CODEC_HARDWARE_VIDEO_H

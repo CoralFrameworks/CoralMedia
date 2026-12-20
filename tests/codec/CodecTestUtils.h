@@ -25,6 +25,7 @@
 
 #include <coral/media/Format.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/Types.h>
 #include <coral/media/Utilities.h>
 
@@ -173,19 +174,30 @@ inline std::vector<int16_t> generatePcm(const int sampleRate,
 /**
  * Creates an i420 frame with a moving gradient.
  */
-inline std::shared_ptr<I420PixelBuffer> generateI420Frame(const int width, const int height,
+inline std::shared_ptr<PixelBuffer> generateI420Frame(const int width, const int height,
   const int index) {
-  auto frame = std::make_shared<I420PixelBuffer>(width, height);
+  auto frame = PixelBuffer::createCpu(PixelFormat::kFormatI420, width, height);
+  if (frame == nullptr) {
+    return nullptr;
+  }
+  const int chromaWidth = (width + 1) / 2;
+  const int chromaHeight = (height + 1) / 2;
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard lock(frame);
+  if (!lock.lock(PixelBufferLockMode::Write, planes, &planeCount) || planeCount < 3) {
+    return nullptr;
+  }
   for (int row = 0; row < height; ++row) {
-    auto* rowData = frame->mutableDataY() + static_cast<ptrdiff_t>(row) * frame->strideY();
+    auto* rowData = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
     for (int column = 0; column < width; ++column) {
       rowData[column] = static_cast<uint8_t>((column + row + index * 3) & 0xFF);
     }
   }
-  for (int row = 0; row < frame->chromaHeight(); ++row) {
-    auto* u = frame->mutableDataU() + static_cast<ptrdiff_t>(row) * frame->strideU();
-    auto* v = frame->mutableDataV() + static_cast<ptrdiff_t>(row) * frame->strideV();
-    for (int column = 0; column < frame->chromaWidth(); ++column) {
+  for (int row = 0; row < chromaHeight; ++row) {
+    auto* u = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+    auto* v = planes[2].data + static_cast<ptrdiff_t>(row) * planes[2].rowBytes;
+    for (int column = 0; column < chromaWidth; ++column) {
       u[column] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
       v[column] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
     }

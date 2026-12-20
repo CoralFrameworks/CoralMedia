@@ -32,9 +32,8 @@ namespace {
 class D3D11PixelBufferStorage final : public PixelBufferStorage {
 public:
   D3D11PixelBufferStorage(ID3D11Texture2D* texture, const int width, const int height,
-      const PixelFormat format, const ColorInfo& color, const int64_t timeUs,
-      std::function<void()> release)
-    : mTexture(texture), mRelease(std::move(release)) {
+      const PixelFormat format, std::function<void()> release, const uint32_t subresource)
+    : mTexture(texture), mRelease(std::move(release)), mSubresource(subresource) {
     mInfo.width = width;
     mInfo.height = height;
     mInfo.format = format;
@@ -44,8 +43,6 @@ public:
     if (mTexture != nullptr && SUCCEEDED(mTexture.As(&mKeyedMutex))) {
       mInfo.capabilities = mInfo.capabilities | PixelBufferStorageCapability::KeyedMutex;
     }
-    mInfo.color = color;
-    mInfo.timeUs = timeUs;
   }
 
   [[nodiscard]] const PixelBufferInfo& info() const override {
@@ -67,7 +64,7 @@ public:
     }
     *handle = mTexture.Get();
     if (subresource != nullptr) {
-      *subresource = 0;
+      *subresource = mSubresource;
     }
     return true;
   }
@@ -101,6 +98,7 @@ private:
   Microsoft::WRL::ComPtr<ID3D11Texture2D> mTexture;
   Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mKeyedMutex;
   std::function<void()> mRelease;
+  uint32_t mSubresource = 0;
   PixelBufferInfo mInfo;
 };
 
@@ -108,12 +106,17 @@ private:
 
 std::shared_ptr<PixelBuffer> createD3D11PixelBuffer(ID3D11Texture2D* texture, const int width,
     const int height, const PixelFormat format, const ColorInfo& color, const int64_t timeUs,
-    std::function<void()> release) {
+    std::function<void()> release, const uint32_t subresource) {
   if (texture == nullptr || width <= 0 || height <= 0) {
     return nullptr;
   }
-  return PixelBuffer::create(std::make_shared<D3D11PixelBufferStorage>(
-    texture, width, height, format, color, timeUs, std::move(release)));
+  auto handle = PixelBuffer::create(std::make_shared<D3D11PixelBufferStorage>(
+    texture, width, height, format, std::move(release), subresource));
+  if (handle != nullptr) {
+    handle->setColorInfo(color);
+    handle->setTimeUs(timeUs);
+  }
+  return handle;
 }
 
 } // namespace coral

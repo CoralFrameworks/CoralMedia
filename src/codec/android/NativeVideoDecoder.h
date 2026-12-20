@@ -35,11 +35,12 @@
 
 namespace coral {
 
+class MediaCodecSurfaceOutputTarget;
+
 /**
  * The VideoDecoder implementation based on AMediaCodec
  */
-class NativeVideoDecoder final : public VideoDecoder,
-                                 public AVPixelBuffer::Owner<AVPixelBuffer> {
+class NativeVideoDecoder final : public VideoDecoder {
 private:
   static constexpr int INDEX_UNSET = -1;
   static constexpr int DEFAULT_MAX_BUFFER_COUNT = 8;
@@ -101,8 +102,6 @@ private:
   std::shared_ptr<AVPacketBuffer> packetBuffer;
   std::shared_ptr<AVPacketBuffer> dequeuedInputBuffer;
 
-  std::deque<std::shared_ptr<AVPixelBuffer>> availableOutputBuffers;
-
   struct DecodeInfo {
     int width = 0;
     int height = 0;
@@ -117,6 +116,7 @@ private:
     ColorInfo colorInfo{};
   };
   DecodeInfo decodeInfo{};
+  std::shared_ptr<MediaCodecSurfaceOutputTarget> mSurfaceOutputTarget;
 
 public:
   NativeVideoDecoder();
@@ -139,13 +139,11 @@ public:
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> buffer) override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueOutputBuffer() override;
 
   void signalEndOfInputStream() override;
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& frameBuffer, bool render) override;
-
-  void recycleBuffer(std::shared_ptr<AVPixelBuffer> outputBuffer) override;
+  void releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& frameBuffer, bool render) override;
 
   const std::shared_ptr<MediaFormat> &getOutputFormat() const override {
     return outputFormat;
@@ -162,32 +160,32 @@ private:
 
   void parseOutputFormat(AMediaFormat *mediaFormat);
 
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   createSoftwareFrameBuffer(uint8_t *data,
       int size,
       ssize_t index,
       const AMediaCodecBufferInfo &info,
       int colorFormat);
 
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   createSoftwareBufferCopyYuv420Planar(uint8_t *data,
       int size,
       ssize_t index,
       const AMediaCodecBufferInfo &info);
 
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   createSoftwareBufferCopyYuv420SemiPlanar(uint8_t *data,
       int size,
       ssize_t index,
       const AMediaCodecBufferInfo &info);
 
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   createSoftwareBufferCopyYuv420PackedSemiPlanar(uint8_t *data,
       int size,
       ssize_t index,
       const AMediaCodecBufferInfo &info);
 
-  std::shared_ptr<AVPixelBuffer>
+  std::shared_ptr<PixelBuffer>
   dequeueAvailableOutputBuffer(const PixelFormat &formatType);
 };
 
