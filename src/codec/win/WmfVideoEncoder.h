@@ -55,10 +55,10 @@ public:
 
   void release() override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueInputBuffer() override;
 
-  void queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) override;
-  void recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& inputBuffer) override;
+  void queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) override;
+  void recycleInputBuffer(const std::shared_ptr<PixelBuffer>& inputBuffer) override;
 
   std::shared_ptr<AVPacketBuffer> dequeueOutputBuffer() override;
 
@@ -91,7 +91,7 @@ private:
   /**
    * Converts the encoder input frame into a media foundation sample.
    */
-  bool createFrameSample(const std::shared_ptr<AVPixelBuffer>& frame,
+  bool createFrameSample(const std::shared_ptr<PixelBuffer>& frame,
     Microsoft::WRL::ComPtr<IMFSample>& sample,
     int64_t timeUs);
 
@@ -127,7 +127,7 @@ private:
   int mHeight = 0;
   int mFrameRate = DEFAULT_FRAME_RATE;
 
-  std::shared_ptr<AVPixelBuffer> mInputBuffer;
+  std::shared_ptr<PixelBuffer> mInputBuffer;
   std::shared_ptr<AVPacketBuffer> mPacketBuffer;
 
   std::deque<Microsoft::WRL::ComPtr<IMFSample>> mPendingInputSamples;

@@ -39,8 +39,7 @@ namespace coral {
  * The implementation of the VideoEncoder based on Ffmpeg
  */
 class FfmpegVideoEncoder final : public VideoEncoder,
-                                 public AVPacketBuffer::Recycler,
-                                 public AVPixelBuffer::Owner<AVPixelBuffer> {
+                                 public AVPacketBuffer::Recycler {
 public:
 
   /**
@@ -63,18 +62,15 @@ public:
 
   void release() override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueInputBuffer() override;
 
-  void queueInputBuffer(std::shared_ptr<AVPixelBuffer> buffer) override;
-  void recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& buffer) override;
+  void queueInputBuffer(std::shared_ptr<PixelBuffer> buffer) override;
 
   std::shared_ptr<AVPacketBuffer> dequeueOutputBuffer() override;
 
   void releaseOutputBuffer(std::shared_ptr<AVPacketBuffer> const &outputBuffer, bool render) override;
 
   void signalEndOfInputStream() override;
-
-  void recycleBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) override;
 
   void recycleBuffer(std::shared_ptr<AVPacketBuffer> packetBuffer) override;
 
@@ -186,9 +182,8 @@ private:
   AVPixelFormat mSoftwarePixelFormat = AV_PIX_FMT_NONE;
   SwsContext* mSwsContext = nullptr;
 
-  std::deque<std::shared_ptr<AVPixelBuffer>> queuedInputBuffers;
+  std::deque<std::shared_ptr<PixelBuffer>> queuedInputBuffers;
   std::deque<std::shared_ptr<AVPacketBuffer>> queuedOutputBuffers;
-  std::deque<std::shared_ptr<AVPixelBuffer>> availableInputBuffers;
   std::vector<std::shared_ptr<AVPacketBuffer>> availableOutputBuffers;
   int availableOutputBufferCount = DEFAULT_MAX_BUFFER_COUNT;
 };

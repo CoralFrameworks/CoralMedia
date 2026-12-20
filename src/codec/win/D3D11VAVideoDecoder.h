@@ -27,6 +27,7 @@
 #include <coral/media/Definitions.h>
 #include <coral/media/Format.h>
 #include <coral/media/Types.h>
+#include <coral/media/PixelBuffer.h>
 
 #include "H264DxvaParser.h"
 
@@ -43,8 +44,6 @@
 #include <vector>
 
 namespace coral {
-
-class D3D11VAHardwarePixelBuffer;
 
 /**
  * The Windows video decoder built on Direct3D 11 Video Acceleration (D3D11VA).
@@ -72,7 +71,7 @@ class D3D11VAHardwarePixelBuffer;
  * picture to a packed BGRA texture with the device's video processor. That keeps a consumer which
  * samples one RGBA texture zero-copy; the default is the native NV12 layout.
  */
-class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Owner<AVPixelBuffer> {
+class D3D11VAVideoDecoder final : public VideoDecoder {
   public:
   D3D11VAVideoDecoder();
 
@@ -98,15 +97,13 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
   void queueSecureInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer,
       const std::shared_ptr<CryptoInfo>& cryptoInfo) override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueOutputBuffer() override;
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, bool render) override;
+  void releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer, bool render) override;
 
   void signalEndOfInputStream() override;
 
   void setOutputStartTimeUs(int64_t outputStartTimeUs) override;
-
-  void recycleBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) override;
 
   [[nodiscard]] const std::shared_ptr<MediaFormat>& getOutputFormat() const override { return mOutputFormat; }
 
@@ -131,17 +128,19 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
     Microsoft::WRL::ComPtr<ID3D11VideoDecoderOutputView> view;
     /** Pictures of the DPB which name this slice. */
     int decoderHolds = 0;
-    /** Frames handed to the caller which were not released yet. */
-    int consumerHolds = 0;
+    /** Frames handed to the caller which were not released yet. Shared with their release callback. */
+    std::shared_ptr<std::atomic_int> consumerHolds = std::make_shared<std::atomic_int>(0);
 
-    [[nodiscard]] bool isFree() const { return decoderHolds == 0 && consumerHolds == 0; }
+    [[nodiscard]] bool isFree() const {
+      return decoderHolds == 0 && consumerHolds->load(std::memory_order_acquire) == 0;
+    }
   };
 
   /** One texture of the packed output ring used by `processFormat == kFormatBGRA`. */
   struct ConvertedSlot {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
     Microsoft::WRL::ComPtr<ID3D11VideoProcessorOutputView> view;
-    int consumerHolds = 0;
+    std::shared_ptr<std::atomic_int> consumerHolds = std::make_shared<std::atomic_int>(0);
   };
 
   /** One picture of the decoder's DPB. */
@@ -207,12 +206,12 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
   /** Emits one picture: wraps the decoded slice, or converts it when `processFormat` asked for it. */
   bool emitPicture(const std::shared_ptr<Picture>& picture);
 
-  bool convertPicture(const std::shared_ptr<Picture>& picture, std::shared_ptr<AVPixelBuffer>& output);
+  bool convertPicture(const std::shared_ptr<Picture>& picture, std::shared_ptr<PixelBuffer>& output);
 
   /** Waits until the GPU finished the commands submitted so far on the device context. */
   bool waitForGpu();
 
-  std::shared_ptr<AVPixelBuffer> createEndOfStreamBuffer();
+  std::shared_ptr<PixelBuffer> createEndOfStreamBuffer();
 
   /** Releases the decode slot a picture held; the consumer may still hold a frame of it. */
   void releasePictureSlot(const std::shared_ptr<Picture>& picture);
@@ -310,7 +309,7 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
   bool mDrainDone = false;
   bool mDiscardUntilIdr = false;
 
-  std::deque<std::shared_ptr<AVPixelBuffer>> mPendingFrames;
+  std::deque<std::shared_ptr<PixelBuffer>> mPendingFrames;
   int64_t mOutputStartTimeUs = Definitions::kTimeUnset;
 
   /** The pictures the decoder still holds: references and frames waiting to be output. */
@@ -328,10 +327,12 @@ class D3D11VAVideoDecoder final : public VideoDecoder, public AVPixelBuffer::Own
   int mStatusReportFeedbackNumber = 1;
   int mReorderDepth = 1;
 
-  /** The frames handed to the caller and not released yet. */
-  std::atomic_int mOutstandingOutputCount{ 0 };
+  /** The frames handed to the caller and not released yet, shared with their release callbacks. */
+  std::shared_ptr<std::atomic_int> mOutstandingOutputCount;
   /** Protects the slot counters, which the render thread also changes. */
   mutable std::mutex mSlotMutex;
+  /** Decrements the outstanding count from a frame storage release callback. */
+  static void releaseFrame(const std::shared_ptr<std::atomic_int>& outstanding);
 };
 
 } // namespace coral

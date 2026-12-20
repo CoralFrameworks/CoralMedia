@@ -54,7 +54,7 @@ const HardwareBufferApi& hardwareBufferApi() {
 class AndroidHardwareBufferStorage final : public PixelBufferStorage {
 public:
   AndroidHardwareBufferStorage(AHardwareBuffer* buffer, const int width, const int height,
-      const PixelFormat format, const ColorInfo& color, const int64_t timeUs)
+      const PixelFormat format)
     : mBuffer(buffer) {
     const auto& api = hardwareBufferApi();
     if (mBuffer != nullptr && api.acquire != nullptr && api.describe != nullptr) {
@@ -77,8 +77,6 @@ public:
     if ((mUsage & AHARDWAREBUFFER_USAGE_CPU_WRITE_MASK) != 0) {
       mInfo.capabilities = mInfo.capabilities | PixelBufferStorageCapability::CpuWrite;
     }
-    mInfo.color = color;
-    mInfo.timeUs = timeUs;
   }
 
   ~AndroidHardwareBufferStorage() override {
@@ -171,6 +169,7 @@ public:
   }
 
   void release() override {
+    unlock();
     const auto& api = hardwareBufferApi();
     if (mBuffer != nullptr && api.release != nullptr) {
       api.release(mBuffer);
@@ -193,8 +192,13 @@ std::shared_ptr<PixelBuffer> createAndroidHardwareBufferPixelBuffer(AHardwareBuf
   if (buffer == nullptr || width <= 0 || height <= 0) {
     return nullptr;
   }
-  return PixelBuffer::create(
-    std::make_shared<AndroidHardwareBufferStorage>(buffer, width, height, format, color, timeUs));
+  auto handle = PixelBuffer::create(
+    std::make_shared<AndroidHardwareBufferStorage>(buffer, width, height, format));
+  if (handle != nullptr) {
+    handle->setColorInfo(color);
+    handle->setTimeUs(timeUs);
+  }
+  return handle;
 }
 
 } // namespace coral

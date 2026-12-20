@@ -43,7 +43,7 @@ namespace coral {
  *
  * Every decoded frame is either the `CVPixelBuffer` the session produced -- an `IOSurface` backed
  * buffer which a GPU consumer samples without a copy -- or a copy of its planes in an
- * {@link NV12PixelBuffer}. A hardware frame is bi-planar 4:2:0
+ * a CPU-backed PixelBuffer. A hardware frame is bi-planar 4:2:0
  * (`kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`) by default, or one packed BGRA plane
  * (`kCVPixelFormatType_32BGRA`) when the input format's `processFormat` asks for it. That lets a
  * consumer that samples one RGBA texture stay zero-copy.
@@ -54,8 +54,7 @@ namespace coral {
  * which falls back to software still produces the same `CVPixelBuffer` shape, so the choice is made
  * once, at configure time, and a frame never changes type halfway through a stream.
  */
-class DarwinVideoDecoder final : public VideoDecoder,
-                                 public AVPixelBuffer::Owner<AVPixelBuffer> {
+class DarwinVideoDecoder final : public VideoDecoder {
 public:
   DarwinVideoDecoder();
 
@@ -79,15 +78,13 @@ public:
 
   void queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuffer) override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueOutputBuffer() override;
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, bool render) override;
+  void releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer, bool render) override;
 
   void signalEndOfInputStream() override;
 
   void setOutputStartTimeUs(int64_t outputStartTimeUs) override;
-
-  void recycleBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) override;
 
   [[nodiscard]] const std::shared_ptr<MediaFormat>& getOutputFormat() const override {
     return mOutputFormat;
@@ -127,16 +124,16 @@ private:
    * The buffer keeps its own reference to the pixel buffer, so the decoder's pool may hand the same
    * surface to the next frame as soon as the consumer is done with this one.
    */
-  std::shared_ptr<AVPixelBuffer> createHardwareFrameBuffer(CVPixelBufferRef pixelBuffer,
+  std::shared_ptr<PixelBuffer> createHardwareFrameBuffer(CVPixelBufferRef pixelBuffer,
     int64_t timeUs);
 
   /** Copies the planes of a decoded pixel buffer into an NV12 buffer the CPU can read. */
-  std::shared_ptr<AVPixelBuffer> createCpuFrameBuffer(CVPixelBufferRef pixelBuffer, int64_t timeUs);
+  std::shared_ptr<PixelBuffer> createCpuFrameBuffer(CVPixelBufferRef pixelBuffer, int64_t timeUs);
 
   /** Returns the next decoded frame the callback queued, or null when there is none. */
-  std::shared_ptr<AVPixelBuffer> takePendingFrame();
+  std::shared_ptr<PixelBuffer> takePendingFrame();
 
-  void pushPendingFrame(std::shared_ptr<AVPixelBuffer> frame);
+  void pushPendingFrame(std::shared_ptr<PixelBuffer> frame);
 
   /**
    * Moves the frames the session delivered out of display order into the pending queue.
@@ -163,7 +160,7 @@ private:
   /** Rebuilds the output format for the current frame size; the caller holds {@link mFormatMutex}. */
   void rebuildOutputFormatLocked();
 
-  std::shared_ptr<AVPixelBuffer> createEndOfStreamBuffer();
+  std::shared_ptr<PixelBuffer> createEndOfStreamBuffer();
 
   /** A seek/flush requires the next submitted sample to be a sync frame. */
   bool mWaitingForKeyframe = false;
@@ -184,11 +181,7 @@ private:
    */
   std::shared_ptr<VideoSurface> mHardwareSurface;
 
-  /** The layout of a hardware frame: NV12 by default, BGRA when the format asked for it. */
-  HardwarePixelBuffer::TextureFormat mHardwareTextureFormat =
-      HardwarePixelBuffer::TextureFormat::kNv12;
-
-  /** The format reported for hardware frames; mirrors {@link mHardwareTextureFormat}. */
+  /** The format reported for hardware frames: NV12 by default, P010/BGRA when asked for. */
   PixelFormat mHardwarePixelFormat = PixelFormat::kFormatNV12;
 
   std::shared_ptr<MediaFormat> mOutputFormat;
@@ -215,7 +208,7 @@ private:
    * It is bounded: a caller which falls behind by more than the queue loses its oldest frame rather
    * than making the decoder grow without limit.
    */
-  std::deque<std::shared_ptr<AVPixelBuffer>> mPendingFrames;
+  std::deque<std::shared_ptr<PixelBuffer>> mPendingFrames;
 
   /**
    * The frames delivered in decode order, sorted by presentation time.
@@ -224,10 +217,18 @@ private:
    * presentation time: at that point no still-missing frame of the reordered run can precede it.
    * The container is protected by {@link mFrameMutex}, like the pending queue.
    */
-  std::multimap<int64_t, std::shared_ptr<AVPixelBuffer>> mReorderFrames;
+  std::multimap<int64_t, std::shared_ptr<PixelBuffer>> mReorderFrames;
 
   /** The decoded frames which were handed to the caller and not released yet. */
-  std::atomic_int mOutstandingOutputCount { 0 };
+  std::shared_ptr<std::atomic_int> mOutstandingOutputCount;
+  /**
+   * Decrements the outstanding count when the last handle of a decoded frame is destroyed.
+   *
+   * The count is shared with the frame's release callback so a frame which outlives the decoder
+   * (the reader keeps the decoder alive through its lease, but a direct user need not) never
+   * dereferences a destroyed decoder.
+   */
+  static void releaseFrame(const std::shared_ptr<std::atomic_int>& outstanding);
 
   /** The frames decoded before this time are marked as skipped; `kTimeUnset` disables the check. */
   std::atomic<int64_t> mOutputStartTimeUs { Definitions::kTimeUnset };

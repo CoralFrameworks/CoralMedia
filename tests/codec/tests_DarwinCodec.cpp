@@ -26,7 +26,8 @@
 #include <coral/codec/MediaMetadataRetriever.h>
 #include <coral/codec/MediaMuxer.h>
 
-#include <coral/media/PixelBufferHandle.h>
+#include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/PixelBufferIOSurface.h>
 
 #include <darwin/DarwinMediaUtils.h>
@@ -110,94 +111,49 @@ std::shared_ptr<MediaFormat> createVideoFormat(const VideoCodecType codecType =
   return format;
 }
 
-/**
- * A hardware frame the encoder consumes without a copy: the platform pixel buffer of a producer.
- */
-class TestCVPixelBufferFrame final : public HardwarePixelBuffer,
-                                     public std::enable_shared_from_this<TestCVPixelBufferFrame> {
-public:
-  TestCVPixelBufferFrame(CVPixelBufferRef pixelBuffer, const int width, const int height)
-    : mPixelBuffer(pixelBuffer), mWidth(width), mHeight(height) {
-    if (mPixelBuffer != nullptr) {
-      CVPixelBufferRetain(mPixelBuffer);
-    }
-  }
-
-  ~TestCVPixelBufferFrame() override {
-    if (mPixelBuffer != nullptr) {
-      CVPixelBufferRelease(mPixelBuffer);
-      mPixelBuffer = nullptr;
-    }
-  }
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatNV12;
-  }
-
-  [[nodiscard]] int width() const override {
-    return mWidth;
-  }
-
-  [[nodiscard]] int height() const override {
-    return mHeight;
-  }
-
-  [[nodiscard]] void* getNativeTexture() const override {
-    return mPixelBuffer;
-  }
-
-  [[nodiscard]] uint32_t getSubresource() const override {
-    return 0;
-  }
-
-  [[nodiscard]] TextureFormat getTextureFormat() const override {
-    return TextureFormat::kNv12;
-  }
-
-  void release() override {
-  }
-
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
-    return shared_from_this();
-  }
-
-private:
-  CVPixelBufferRef mPixelBuffer = nullptr;
-  int mWidth = 0;
-  int mHeight = 0;
-};
-
 /** Fills one synthetic frame into whichever layout the encoder's input buffer uses. */
-void fillTestFrame(const std::shared_ptr<AVPixelBuffer>& frame, const int index) {
-  const auto width = frame->width();
-  const auto height = frame->height();
-  if (const auto nv12 = frame->asNV12PixelBuffer(); nv12 != nullptr) {
+void fillTestFrame(const std::shared_ptr<PixelBuffer>& frame, const int index) {
+  if (frame == nullptr) {
+    return;
+  }
+  const auto info = frame->info();
+  const int width = info.width;
+  const int height = info.height;
+  const int chromaWidth = (width + 1) / 2;
+  const int chromaHeight = (height + 1) / 2;
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard lock(frame);
+  if (!lock.lock(PixelBufferLockMode::ReadWrite, planes, &planeCount)) {
+    return;
+  }
+  if (info.format == PixelFormat::kFormatNV12 && planeCount >= 2) {
     for (int row = 0; row < height; ++row) {
-      auto* data = nv12->mutableDataY() + static_cast<ptrdiff_t>(row) * nv12->strideY();
+      auto* data = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
       for (int column = 0; column < width; ++column) {
         data[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
       }
     }
-    for (int row = 0; row < nv12->chromaHeight(); ++row) {
-      auto* uv = nv12->mutableDataUV() + static_cast<ptrdiff_t>(row) * nv12->strideUV();
-      for (int column = 0; column < nv12->chromaWidth(); ++column) {
+    for (int row = 0; row < chromaHeight; ++row) {
+      auto* uv = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+      for (int column = 0; column < chromaWidth; ++column) {
         uv[column * 2] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
         uv[column * 2 + 1] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
       }
     }
     return;
   }
-  if (const auto i420 = frame->asI420PixelBuffer(); i420 != nullptr) {
+  if (info.format == PixelFormat::kFormatI420 && planeCount >= 3) {
     for (int row = 0; row < height; ++row) {
-      auto* data = i420->mutableDataY() + static_cast<ptrdiff_t>(row) * i420->strideY();
+      auto* data = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
       for (int column = 0; column < width; ++column) {
         data[column] = static_cast<uint8_t>((column / 2 + row / 2 + index * 4) & 0xFF);
       }
     }
-    for (int row = 0; row < i420->chromaHeight(); ++row) {
-      auto* u = i420->mutableDataU() + static_cast<ptrdiff_t>(row) * i420->strideU();
-      auto* v = i420->mutableDataV() + static_cast<ptrdiff_t>(row) * i420->strideV();
-      for (int column = 0; column < i420->chromaWidth(); ++column) {
+    for (int row = 0; row < chromaHeight; ++row) {
+      auto* u = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+      auto* v = planes[2].data + static_cast<ptrdiff_t>(row) * planes[2].rowBytes;
+      for (int column = 0; column < chromaWidth; ++column) {
         u[column] = static_cast<uint8_t>(128 + ((column + index) & 0x1F));
         v[column] = static_cast<uint8_t>(128 - ((row + index) & 0x1F));
       }
@@ -316,7 +272,7 @@ EncodedVideo encodeVideo(const VideoCodecType codecType = VideoCodecType::kVideo
   };
 
   for (int index = 0; index < frameCount; ++index) {
-    std::shared_ptr<AVPixelBuffer> frame;
+    std::shared_ptr<PixelBuffer> frame;
     int guard = 0;
     while (frame == nullptr && guard++ < 1000) {
       frame = encoder->dequeueInputBuffer();
@@ -328,7 +284,7 @@ EncodedVideo encodeVideo(const VideoCodecType codecType = VideoCodecType::kVideo
       break;
     }
     fillTestFrame(frame, index);
-    frame->timeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
+    frame->setTimeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
     encoder->queueInputBuffer(frame);
     drain();
   }
@@ -375,39 +331,32 @@ DecodedVideo decodeVideo(const std::shared_ptr<MediaFormat>& format,
       }
       if (frame->isEndOfStream()) {
         endOfStream = true;
-        frame->release();
         return;
       }
       ++result.frames;
       result.width = frame->width();
       result.height = frame->height();
-      result.format = frame->getFormat();
-      result.colorInfo = frame->getColorInfo();
-      if (const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(frame);
-          hardware != nullptr) {
+      result.format = frame->format();
+      result.colorInfo = frame->info().color;
+      if (frame->info().storage == PixelBufferStorageType::IOSurface) {
         ++result.hardwareFrames;
-        auto* pixelBuffer = static_cast<CVPixelBufferRef>(hardware->getNativeTexture());
-        if (pixelBuffer != nullptr && CVPixelBufferGetIOSurface(pixelBuffer) != nullptr) {
+        void* nativeHandle = nullptr;
+        uint32_t subresource = 0;
+        EXPECT_TRUE(frame->nativeHandle(PixelBufferNativeHandleKind::IOSurface, &nativeHandle,
+          &subresource));
+        EXPECT_NE(nativeHandle, nullptr);
+        if (nativeHandle != nullptr) {
           ++result.ioSurfaceFrames;
         }
-        if (auto handle = hardware->asPixelBufferHandle(); handle != nullptr) {
-          EXPECT_EQ(handle->storage()->info().storage, PixelBufferStorageType::IOSurface);
-          void* nativeHandle = nullptr;
-          uint32_t subresource = 0;
-          EXPECT_TRUE(handle->nativeHandle(PixelBufferNativeHandleKind::IOSurface, &nativeHandle,
-            &subresource));
-          EXPECT_NE(nativeHandle, nullptr);
-          PixelBufferPlane planes[8]{};
-          uint32_t planeCount = 0;
-          EXPECT_TRUE(handle->lock(PixelBufferLockMode::Read, planes, &planeCount));
+        PixelBufferPlane planes[8]{};
+        uint32_t planeCount = 0;
+        if (frame->lock(PixelBufferLockMode::Read, planes, &planeCount)) {
           EXPECT_EQ(planeCount, 2u);
           EXPECT_NE(planes[0].data, nullptr);
           EXPECT_NE(planes[1].data, nullptr);
-          handle->unlock();
-          handle->release();
+          frame->unlock();
         }
       }
-      frame->release();
     }
   };
 
@@ -700,7 +649,7 @@ TEST(DarwinVideoCodec, AcceptsAZeroCopyPixelBufferFrame) {
   for (int index = 0; index < 10; ++index) {
     // The encoder is asked for its input buffer first, as every caller of the interface does, but
     // the frame that is queued is the producer's pixel buffer rather than that buffer.
-    std::shared_ptr<AVPixelBuffer> ignored;
+    std::shared_ptr<PixelBuffer> ignored;
     int guard = 0;
     while (ignored == nullptr && guard++ < 100) {
       ignored = encoder->dequeueInputBuffer();
@@ -735,9 +684,11 @@ TEST(DarwinVideoCodec, AcceptsAZeroCopyPixelBufferFrame) {
     }
     CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
 
-    auto frame = std::make_shared<TestCVPixelBufferFrame>(pixelBuffer, VIDEO_WIDTH, VIDEO_HEIGHT);
+    auto frame = createIOSurfacePixelBuffer(pixelBuffer, VIDEO_WIDTH, VIDEO_HEIGHT,
+      PixelFormat::kFormatNV12);
     CVPixelBufferRelease(pixelBuffer);
-    frame->timeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
+    ASSERT_NE(frame, nullptr);
+    frame->setTimeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
     encoder->queueInputBuffer(frame);
     drain();
   }
@@ -1466,14 +1417,12 @@ TEST(DarwinMediaExtractor, ReadsARealMpeg4File) {
       auto frame = decoder->dequeueOutputBuffer();
       if (frame != nullptr) {
         frames++;
-        frame->release();
       }
     }
     while (auto frame = decoder->dequeueOutputBuffer()) {
       if (!frame->isEndOfStream()) {
         frames++;
       }
-      frame->release();
     }
   }
   decoder->signalEndOfInputStream();
@@ -1486,7 +1435,6 @@ TEST(DarwinMediaExtractor, ReadsARealMpeg4File) {
     if (!frame->isEndOfStream()) {
       frames++;
     }
-    frame->release();
   }
   decoder->stop();
   decoder->release();

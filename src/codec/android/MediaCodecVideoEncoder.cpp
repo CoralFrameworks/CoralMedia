@@ -19,9 +19,11 @@
 #include "MediaCodecSurface.h"
 #include "MediaCodecUtils.h"
 #include "NativeSurface.h"
+#include "PixelBufferAndroidCopy.h"
 
 #include <coral/media/Format.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/Utilities.h>
 
 #include <coral/core/jni/android/MediaCodec.h>
@@ -74,9 +76,13 @@ bool MediaCodecVideoEncoder::configure(const std::shared_ptr<MediaFormat>& forma
   auto height = format->getHeight();
 
   if (format->getPixelFormat() == PixelFormat::kFormatI420) {
-    sampleBuffer = std::make_shared<I420PixelBuffer>(width, height);
+    sampleBuffer = PixelBuffer::createCpu(PixelFormat::kFormatI420, width, height);
   } else if (format->getPixelFormat() == PixelFormat::kFormatNV12) {
-    sampleBuffer = std::make_shared<NV12PixelBuffer>(width, height);
+    sampleBuffer = PixelBuffer::createCpu(PixelFormat::kFormatNV12, width, height);
+  }
+  if (sampleBuffer == nullptr && surfaceHolder == nullptr) {
+    MINILOG_ERROR("the encoder input pixel format is not supported");
+    return false;
   }
 
   auto codecFormat = JniMediaFormat::create();
@@ -144,7 +150,7 @@ void MediaCodecVideoEncoder::stop() {
   }
 }
 
-std::shared_ptr<AVPixelBuffer> MediaCodecVideoEncoder::dequeueInputBuffer() {
+std::shared_ptr<PixelBuffer> MediaCodecVideoEncoder::dequeueInputBuffer() {
   assert(dequeuedInputBuffer == nullptr);
   if (inputEof || !videoCodec || surfaceHolder != nullptr) {
     return nullptr;
@@ -154,12 +160,15 @@ std::shared_ptr<AVPixelBuffer> MediaCodecVideoEncoder::dequeueInputBuffer() {
   }
   dequeuedInputBuffer = inputIndex != INDEX_UNSET ? sampleBuffer : nullptr;
   if (dequeuedInputBuffer) {
-    dequeuedInputBuffer->clear();
+    dequeuedInputBuffer->setFlags(PixelBufferFlags::None);
+    dequeuedInputBuffer->setTimeUs(0);
+    dequeuedInputBuffer->setDurationUs(0);
+    dequeuedInputBuffer->setSkippedOutputBufferCount(0);
   }
   return dequeuedInputBuffer;
 }
 
-void MediaCodecVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) {
+void MediaCodecVideoEncoder::queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) {
   if (!videoCodec || !inputBuffer) {
     return;
   }
@@ -178,32 +187,51 @@ void MediaCodecVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inp
     inputEof = true;
   } else if (inputBuffer->isDiscard()) {
     MINILOG_DEBUG("discard input video frames: {}", inputBuffer->timeUs());
-  } else if (inputBuffer->getFormat() == PixelFormat::kFormatSurface) {
+  } else if (inputBuffer->format() == PixelFormat::kFormatSurface) {
     // Do nothing
   } else {
-    size_t bufSize = 0;
-    auto yuvBuffer = inputBuffer->asI420PixelBuffer();
-    if (yuvBuffer != nullptr) {
-      auto input = videoCodec->getInputBuffer(inputIndex, &bufSize);
-      bufSize = std::min(yuvBuffer->size(), bufSize);
-      if (isMtkCpu()) {
-        memcpy(input, yuvBuffer->getData(), bufSize);
-      } else {
-        MediaCodecUtils::I420toYUV420SemiPlanar(
-          yuvBuffer->getData(), 0, input, yuvBuffer->width(), yuvBuffer->height());
+    PixelBufferPlane planes[4] = {};
+    uint32_t planeCount = 0;
+    PixelBufferLockGuard inputLock(inputBuffer);
+    if (!inputLock.lock(PixelBufferLockMode::Read, planes, &planeCount)) {
+      MINILOG_ERROR("the video encoder could not lock its input frame");
+      dequeuedInputBuffer = nullptr;
+      return;
+    }
+    const auto info = inputBuffer->info();
+    std::vector<uint8_t> contiguous;
+    if (info.format == PixelFormat::kFormatI420) {
+      if (!androidcodec::packI420(planes, planeCount, info.width, info.height, &contiguous)) {
+        MINILOG_ERROR("the video encoder received an invalid I420 frame");
+        dequeuedInputBuffer = nullptr;
+        return;
+      }
+    } else if (info.format == PixelFormat::kFormatNV12) {
+      if (!androidcodec::packNv12(planes, planeCount, info.width, info.height, &contiguous)) {
+        MINILOG_ERROR("the video encoder received an invalid NV12 frame");
+        dequeuedInputBuffer = nullptr;
+        return;
       }
     } else {
-      auto nv12Buffer = inputBuffer->asNV12PixelBuffer();
-      if (nv12Buffer != nullptr) {
-        auto input = videoCodec->getInputBuffer(inputIndex, &bufSize);
-        bufSize = std::min(nv12Buffer->size(), bufSize);
-        if (isMtkCpu()) {
-          MediaCodecUtils::NV12toYUV420Planar(
-            nv12Buffer->getData(), 0, input, nv12Buffer->width(), nv12Buffer->height());
-        } else {
-          memcpy(input, nv12Buffer->getData(), bufSize);
-        }
-      }
+      MINILOG_ERROR("the video encoder input pixel format is not supported");
+      dequeuedInputBuffer = nullptr;
+      return;
+    }
+    size_t bufSize = 0;
+    auto input = videoCodec->getInputBuffer(inputIndex, &bufSize);
+    if (input == nullptr || bufSize < contiguous.size()) {
+      MINILOG_ERROR("the codec input buffer is smaller than the video frame");
+      dequeuedInputBuffer = nullptr;
+      return;
+    }
+    bufSize = contiguous.size();
+    if (isMtkCpu()) {
+      memcpy(input, contiguous.data(), bufSize);
+    } else if (info.format == PixelFormat::kFormatI420) {
+      MediaCodecUtils::I420toYUV420SemiPlanar(
+        contiguous.data(), 0, input, info.width, info.height);
+    } else {
+      memcpy(input, contiguous.data(), bufSize);
     }
     videoCodec->queueInputBuffer(inputIndex, 0, (int) bufSize, inputBuffer->timeUs(), 0);
     inputIndex = INDEX_UNSET;
@@ -301,8 +329,10 @@ void MediaCodecVideoEncoder::signalEndOfInputStream() {
   } else {
     auto buffer = dequeueInputBuffer();
     if (buffer != nullptr) {
-      buffer->clear();
-      buffer->setFlags(AVBufferFlags::kEndOfStream);
+      buffer->setFlags(PixelBufferFlags::EndOfStream);
+      buffer->setTimeUs(0);
+      buffer->setDurationUs(0);
+      buffer->setSkippedOutputBufferCount(0);
       queueInputBuffer(buffer);
     }
   }

@@ -48,8 +48,8 @@ private:
   std::shared_ptr<MediaFormat> outputFormat;
 
   std::shared_ptr<AVPacketBuffer> packetBuffer;
-  std::shared_ptr<AVPixelBuffer> sampleBuffer;
-  std::shared_ptr<AVPixelBuffer> dequeuedInputBuffer;
+  std::shared_ptr<PixelBuffer> sampleBuffer;
+  std::shared_ptr<PixelBuffer> dequeuedInputBuffer;
 
   int inputIndex;
   bool inputEof;
@@ -66,9 +66,9 @@ public:
 
   void stop() override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueInputBuffer() override;
 
-  void queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) override;
+  void queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) override;
 
   std::shared_ptr<AVPacketBuffer> dequeueOutputBuffer() override;
 

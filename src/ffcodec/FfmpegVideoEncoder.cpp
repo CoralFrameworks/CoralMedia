@@ -18,6 +18,7 @@
 
 #include <coral/media/Format.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/Utilities.h>
 
 #include "private/ffcodec/FfmpegCodecSupport.h"
@@ -40,60 +41,60 @@ namespace {
  * different software formats (NVENC: YUV420P, VAAPI/QSV: NV12), so the conversion follows the target
  * format instead of assuming I420 like the original implementation did.
  */
-bool convertToSoftwareFrame(const std::shared_ptr<AVPixelBuffer>& input, AVFrame* target,
+bool convertToSoftwareFrame(const std::shared_ptr<PixelBuffer>& input, AVFrame* target,
     const AVPixelFormat format, SwsContext* swsContext) {
   if (input == nullptr || target == nullptr) return false;
   const int width = target->width;
   const int height = target->height;
+  const auto& info = input->info();
+  if (info.width < width || info.height < height) {
+    return false;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard frameLock(input);
+  if (!frameLock.lock(PixelBufferLockMode::Read, planes, &planeCount)) {
+    return false;
+  }
   if (format == AV_PIX_FMT_YUV422P10LE) {
     if (swsContext == nullptr) return false;
     const uint8_t* sourceData[4] = {};
     int sourceLinesize[4] = {};
-    if (input->getFormat() == PixelFormat::kFormatI420) {
-      auto* sourceBuffer = static_cast<I420PixelBuffer*>(input.get());
-      sourceData[0] = sourceBuffer->dataY();
-      sourceData[1] = sourceBuffer->dataU();
-      sourceData[2] = sourceBuffer->dataV();
-      sourceLinesize[0] = sourceBuffer->strideY();
-      sourceLinesize[1] = sourceBuffer->strideU();
-      sourceLinesize[2] = sourceBuffer->strideV();
-    } else if (input->getFormat() == PixelFormat::kFormatNV12) {
-      auto* sourceBuffer = static_cast<NV12PixelBuffer*>(input.get());
-      sourceData[0] = sourceBuffer->dataY();
-      sourceData[1] = sourceBuffer->dataUV();
-      sourceLinesize[0] = sourceBuffer->strideY();
-      sourceLinesize[1] = sourceBuffer->strideUV();
+    if ((info.format == PixelFormat::kFormatI420 && planeCount >= 3) ||
+        (info.format == PixelFormat::kFormatNV12 && planeCount >= 2)) {
+      for (uint32_t index = 0; index < planeCount && index < 3; ++index) {
+        sourceData[index] = planes[index].data;
+        sourceLinesize[index] = planes[index].rowBytes;
+      }
     } else {
       return false;
     }
     return sws_scale(swsContext, sourceData, sourceLinesize, 0, height,
         target->data, target->linesize) > 0;
   }
-  if (input->getFormat() == PixelFormat::kFormatI420) {
-    auto* source = static_cast<I420PixelBuffer*>(input.get());
+  if (info.format == PixelFormat::kFormatI420 && planeCount >= 3) {
     if (format == AV_PIX_FMT_YUV420P) {
-      return libyuv::I420Copy(source->dataY(), source->strideY(), source->dataU(),
-                 source->strideU(), source->dataV(), source->strideV(), target->data[0],
+      return libyuv::I420Copy(planes[0].data, planes[0].rowBytes, planes[1].data,
+                 planes[1].rowBytes, planes[2].data, planes[2].rowBytes, target->data[0],
                  target->linesize[0], target->data[1], target->linesize[1], target->data[2],
                  target->linesize[2], width, height) == 0;
     }
     if (format == AV_PIX_FMT_NV12) {
-      return libyuv::I420ToNV12(source->dataY(), source->strideY(), source->dataU(),
-                 source->strideU(), source->dataV(), source->strideV(), target->data[0],
+      return libyuv::I420ToNV12(planes[0].data, planes[0].rowBytes, planes[1].data,
+                 planes[1].rowBytes, planes[2].data, planes[2].rowBytes, target->data[0],
                  target->linesize[0], target->data[1], target->linesize[1], width, height) == 0;
     }
     return false;
   }
-  if (input->getFormat() == PixelFormat::kFormatNV12) {
-    auto* source = static_cast<NV12PixelBuffer*>(input.get());
+  if (info.format == PixelFormat::kFormatNV12 && planeCount >= 2) {
     if (format == AV_PIX_FMT_NV12) {
-      return libyuv::NV12Copy(source->dataY(), source->strideY(), source->dataUV(),
-                 source->strideUV(), target->data[0], target->linesize[0], target->data[1],
+      return libyuv::NV12Copy(planes[0].data, planes[0].rowBytes, planes[1].data,
+                 planes[1].rowBytes, target->data[0], target->linesize[0], target->data[1],
                  target->linesize[1], width, height) == 0;
     }
     if (format == AV_PIX_FMT_YUV420P) {
-      return libyuv::NV12ToI420(source->dataY(), source->strideY(), source->dataUV(),
-                 source->strideUV(), target->data[0], target->linesize[0], target->data[1],
+      return libyuv::NV12ToI420(planes[0].data, planes[0].rowBytes, planes[1].data,
+                 planes[1].rowBytes, target->data[0], target->linesize[0], target->data[1],
                  target->linesize[1], target->data[2], target->linesize[2], width, height) == 0;
     }
   }
@@ -187,38 +188,27 @@ void FfmpegVideoEncoder::release() {
   clearBufferQueuesLocked();
 }
 
-std::shared_ptr<AVPixelBuffer> FfmpegVideoEncoder::dequeueInputBuffer() {
+std::shared_ptr<PixelBuffer> FfmpegVideoEncoder::dequeueInputBuffer() {
   std::unique_lock<std::mutex> lock(pending_lock_);
-  if (availableInputBuffers.empty()) {
-    auto pixelFormat = mediaFormat->getPixelFormat();
-    if (pixelFormat == PixelFormat::kFormatI420) {
-      return std::make_shared<I420PixelBuffer>(mediaFormat->getWidth(), mediaFormat->getHeight());
-    } else if (pixelFormat == PixelFormat::kFormatNV12) {
-      return std::make_shared<NV12PixelBuffer>(mediaFormat->getWidth(), mediaFormat->getHeight());
-    }
+  if (mediaFormat == nullptr) {
     return nullptr;
-  } else {
-    auto buffer = std::move(availableInputBuffers.front());
-    availableInputBuffers.pop_front();
-    return buffer;
   }
+  auto pixelFormat = mediaFormat->getPixelFormat();
+  if (pixelFormat != PixelFormat::kFormatI420 && pixelFormat != PixelFormat::kFormatNV12) {
+    return nullptr;
+  }
+  // Each dequeued frame owns its CPU storage; the encoder thread drops it when it is done, so no
+  // consumer has to call release() to return a slot.
+  return PixelBuffer::createCpu(pixelFormat, mediaFormat->getWidth(), mediaFormat->getHeight());
 }
 
-void FfmpegVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> buffer) {
+void FfmpegVideoEncoder::queueInputBuffer(std::shared_ptr<PixelBuffer> buffer) {
   std::unique_lock<std::mutex> lock(pending_lock_);
   maybeNotifyError();
   if (buffer != nullptr) {
-    queuedInputBuffers.push_back(buffer);
+    queuedInputBuffers.push_back(std::move(buffer));
     maybeNotifyProcessLoop();
   }
-}
-
-void FfmpegVideoEncoder::recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& buffer) {
-  if (buffer == nullptr) {
-    return;
-  }
-  std::unique_lock<std::mutex> lock(pending_lock_);
-  availableInputBuffers.push_back(buffer);
 }
 
 std::shared_ptr<AVPacketBuffer> FfmpegVideoEncoder::dequeueOutputBuffer() {
@@ -241,21 +231,14 @@ void FfmpegVideoEncoder::releaseOutputBuffer(const std::shared_ptr<AVPacketBuffe
 void FfmpegVideoEncoder::signalEndOfInputStream() {
   auto inputBuffer = dequeueInputBuffer();
   if (inputBuffer != nullptr) {
-    inputBuffer->clear();
-    inputBuffer->setFlags(AVBufferFlags::kEndOfStream);
+    inputBuffer->setFlags(PixelBufferFlags::EndOfStream);
+    inputBuffer->setTimeUs(0);
+    inputBuffer->setDurationUs(0);
+    inputBuffer->setSkippedOutputBufferCount(0);
     queueInputBuffer(inputBuffer);
   } else {
     std::unique_lock<std::mutex> lock(pending_lock_);
     requestEof = true;
-    maybeNotifyProcessLoop();
-  }
-}
-
-void FfmpegVideoEncoder::recycleBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) {
-  std::unique_lock<std::mutex> lock(pending_lock_);
-  if (inputBuffer != nullptr) {
-    inputBuffer->clear();
-    availableInputBuffers.push_back(std::move(inputBuffer));
     maybeNotifyProcessLoop();
   }
 }
@@ -270,7 +253,7 @@ void FfmpegVideoEncoder::recycleBuffer(std::shared_ptr<AVPacketBuffer> packetBuf
 }
 
 bool FfmpegVideoEncoder::encode() {
-  std::shared_ptr<AVPixelBuffer> inputBuffer;
+  std::shared_ptr<PixelBuffer> inputBuffer;
   bool flushEncoder;
   {
     std::unique_lock<std::mutex> lock(pending_lock_);
@@ -292,13 +275,11 @@ bool FfmpegVideoEncoder::encode() {
 
   // discard frame
   if (inputBuffer->isDiscard()) {
-    inputBuffer->release();
     return true;
   }
 
   // queue end of stream frame
   if (inputBuffer->isEndOfStream()) {
-    inputBuffer->release();
     auto outputBuffer = dequeueAvailableOutputBuffer();
     outputBuffer->clear();
     outputBuffer->setFlags(AVBufferFlags::kEndOfStream);
@@ -309,9 +290,8 @@ bool FfmpegVideoEncoder::encode() {
   // prepare cache frame
   cacheFrame->pts = av_rescale_q(inputBuffer->timeUs(), AVRational{1, AV_TIME_BASE}, pCodecContext->time_base);
   if (!convertToSoftwareFrame(inputBuffer, cacheFrame.get(), mSoftwarePixelFormat, mSwsContext)) {
-    inputBuffer->release();
     MINILOG_ERROR("Unsupported frame conversion for encoding: {} -> {}",
-        static_cast<int>(inputBuffer->getFormat()),
+        static_cast<int>(inputBuffer->format()),
         av_get_pix_fmt_name(mSoftwarePixelFormat) != nullptr
             ? av_get_pix_fmt_name(mSoftwarePixelFormat)
             : "none");
@@ -320,21 +300,18 @@ bool FfmpegVideoEncoder::encode() {
 
   if (isVaapi()) {
     if (mHwFramesContext == nullptr || mHwFrame == nullptr) {
-      inputBuffer->release();
       MINILOG_ERROR("The VAAPI encoder has no hardware frames context");
       return false;
     }
     av_frame_unref(mHwFrame.get());
     int ret = av_hwframe_get_buffer(mHwFramesContext, mHwFrame.get(), 0);
     if (ret < 0) {
-      inputBuffer->release();
       MINILOG_ERROR("Failed to allocate a VAAPI frame: {}", ffErrorString(ret));
       return false;
     }
     mHwFrame->pts = cacheFrame->pts;
     ret = av_hwframe_transfer_data(mHwFrame.get(), cacheFrame.get(), 0);
     if (ret < 0) {
-      inputBuffer->release();
       MINILOG_ERROR("Failed to upload the frame to VAAPI: {}", ffErrorString(ret));
       return false;
     }
@@ -343,7 +320,6 @@ bool FfmpegVideoEncoder::encode() {
     // NVENC and QSV accept system-memory frames and upload internally.
     encodeFrame(cacheFrame.get());
   }
-  inputBuffer->release();
   return true;
 }
 
@@ -695,10 +671,7 @@ void FfmpegVideoEncoder::flushInternal() {
 }
 
 void FfmpegVideoEncoder::clearBufferQueuesLocked() {
-  while (!queuedInputBuffers.empty()) {
-    queuedInputBuffers.front()->release();
-    queuedInputBuffers.pop_front();
-  }
+  queuedInputBuffers.clear();
   while (!queuedOutputBuffers.empty()) {
     queuedOutputBuffers.front()->release();
     queuedOutputBuffers.pop_front();

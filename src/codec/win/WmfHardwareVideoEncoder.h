@@ -17,7 +17,6 @@
 #ifndef CORAL_WMF_HARDWARE_VIDEO_ENCODER_H
 #define CORAL_WMF_HARDWARE_VIDEO_ENCODER_H
 
-#include <coral/codec/HardwareVideo.h>
 #include <coral/codec/MediaCodec.h>
 
 #include <wrl/client.h>
@@ -40,9 +39,9 @@ namespace coral {
  * A Windows hardware encoder (NVENC/AMF/Quick Sync through Media Foundation) fed by D3D11 textures.
  *
  * The encoder is an asynchronous MFT: it asks for input through `METransformNeedInput` events and
- * produces samples through `METransformHaveOutput`. Input arrives as a `HardwarePixelBuffer` - the
- * same abstraction a hardware decoder hands out - and is turned into an `IMFSample` with
- * `MFCreateDXGISurfaceBuffer`; the encoded packets are copied out by `dequeueOutputBuffer`.
+ * produces samples through `METransformHaveOutput`. Its input frames are `PixelBuffer`s with a
+ * D3D11 texture storage, turned into `IMFSample`s with `MFCreateDXGISurfaceBuffer`; the encoded
+ * packets are copied out by `dequeueOutputBuffer`.
  *
  * The caller must wait for the frame's effect fence before queueing the texture. No CPU pixel copy
  * happens in this class.
@@ -69,10 +68,10 @@ public:
 
   void release() override;
 
-  std::shared_ptr<AVPixelBuffer> dequeueInputBuffer() override;
+  std::shared_ptr<PixelBuffer> dequeueInputBuffer() override;
 
-  void queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) override;
-  void recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& inputBuffer) override;
+  void queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) override;
+  void recycleInputBuffer(const std::shared_ptr<PixelBuffer>& inputBuffer) override;
 
   std::shared_ptr<AVPacketBuffer> dequeueOutputBuffer() override;
 
@@ -108,7 +107,7 @@ private:
   std::shared_ptr<AVPacketBuffer> mPacketBuffer;
   struct InputSlot {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-    std::shared_ptr<HardwarePixelBuffer> buffer;
+    std::shared_ptr<PixelBuffer> buffer;
     bool inFlight = false;
   };
   std::vector<InputSlot> mInputSlots;

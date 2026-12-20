@@ -17,7 +17,7 @@
 #ifndef CORAL_MEDIA_PIXEL_BUFFER_ANDROID_H
 #define CORAL_MEDIA_PIXEL_BUFFER_ANDROID_H
 
-#include <coral/media/PixelBufferHandle.h>
+#include <coral/media/PixelBuffer.h>
 
 #if defined(__ANDROID__)
 

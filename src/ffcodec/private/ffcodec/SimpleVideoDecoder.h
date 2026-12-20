@@ -32,8 +32,7 @@ namespace coral {
 /**
  * The implementation of the SimpleDecoder based on Ffmpeg
  */
-class SimpleVideoDecoder final : public SimpleDecoder<AVPacketBuffer, AVPixelBuffer>,
-                                 public AVPixelBuffer::Owner<AVPixelBuffer> {
+class SimpleVideoDecoder final : public SimpleDecoder<AVPacketBuffer, PixelBuffer> {
 public:
   /**
    * @param preferHardware Ask FFmpeg for a hardware decoder (VAAPI, CUDA/NVDEC) and copy its frames
@@ -96,8 +95,6 @@ private:
 public:
   void configure(const std::shared_ptr<MediaFormat> &format) override;
 
-  void recycleBuffer(std::shared_ptr<AVPixelBuffer> outputBuffer) override;
-
   const std::shared_ptr<MediaFormat> &getOutputFormat() const {
     return mOutputFormat;
   }
@@ -112,10 +109,10 @@ public:
 protected:
   std::shared_ptr<AVPacketBuffer> createInputBuffer() override;
 
-  std::shared_ptr<AVPixelBuffer> createOutputBuffer() override;
+  std::shared_ptr<PixelBuffer> createOutputBuffer() override;
 
   std::optional<Error> decodeBuffer(const std::shared_ptr<AVPacketBuffer> &inputBuffer,
-      const std::shared_ptr<AVPixelBuffer> &outputBuffer,
+      const std::shared_ptr<PixelBuffer> &outputBuffer,
       bool reset) override;
 
   void onRelease() override;
@@ -131,7 +128,7 @@ private:
 
   void resetDecoder();
 
-  int decodePacket(AVPacket *inputPacket, const std::shared_ptr<AVPixelBuffer> &outputBuffer);
+  int decodePacket(AVPacket *inputPacket, const std::shared_ptr<PixelBuffer> &outputBuffer);
 
   static void releaseCodecContext(AVCodecContext *context);
 };

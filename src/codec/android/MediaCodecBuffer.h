@@ -20,100 +20,138 @@
 #include <coral/media/PixelBuffer.h>
 #include <coral/media/SurfaceFrameSource.h>
 
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <utility>
+
 namespace coral {
 
 /**
- * The implementation of the PixelBuffer based on MediaCodec buffer index
+ * Releases MediaCodec output buffer indices without keeping the decoder alive.
+ *
+ * The release callable is installed by the decoder (which owns the codec) and cleared before the
+ * decoder destroys its codec, so a frame that outlives the decoder turns the release into a no-op
+ * instead of calling through a dangling pointer.
  */
-class MediaCodecBuffer final : public AVPixelBuffer,
-                               public std::enable_shared_from_this<MediaCodecBuffer> {
+class MediaCodecSurfaceOutputTarget final {
 public:
-  explicit MediaCodecBuffer(const int width, const int height) noexcept
-    : MediaCodecBuffer(nullptr, width, height) {
+  void setRelease(std::function<void(int, bool)> release) {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    mRelease = std::move(release);
   }
 
-  explicit MediaCodecBuffer(Owner<AVPixelBuffer>* owner, const int width, const int height) noexcept
-    : MediaCodecBuffer(owner, width, height, Definitions::kInvalidValue) {
+  void clear() {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    mRelease = nullptr;
   }
 
-  explicit MediaCodecBuffer(const int width, const int height, const int index) noexcept
-    : MediaCodecBuffer(nullptr, width, height, index) {
-  }
-
-  explicit MediaCodecBuffer(Owner<AVPixelBuffer>* owner, const int width, const int height, const int index) noexcept
-    : owner(owner),
-      mWidth(width),
-      mHeight(height),
-      mIndex(index) {
-  }
-
-  ~MediaCodecBuffer() override {
-    owner = nullptr;
-  }
-
-  [[nodiscard]] PixelFormat getFormat() const override {
-    return PixelFormat::kFormatSurface;
-  }
-
-  [[nodiscard]] int width() const override {
-    return mWidth;
-  }
-
-  [[nodiscard]] int height() const override {
-    return mHeight;
-  }
-
-  [[nodiscard]] int index() const {
-    return mIndex;
-  }
-
-  void release() override {
-    if (owner) {
-      owner->recycleBuffer(shared_from_this());
+  bool release(const int index, const bool render) {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    if (!mRelease) {
+      return false;
     }
-  }
-
-  void setIndex(const int index) {
-    mIndex = index;
-  }
-
-  std::shared_ptr<MediaCodecBuffer> asMediaCodecBuffer() override {
-    return shared_from_this();
-  }
-
-  /**
-   * The composition reads every decoded buffer through this: a surface-backed frame is still a pixel buffer,
-   * and it is the conversion stage that asks the surface for its pixels. Without the override the base's null
-   * answer makes a hardware-decoded frame look like something that is not a video frame at all.
-   */
-  std::shared_ptr<AVPixelBuffer> asPixelBuffer() override {
-    return shared_from_this();
-  }
-
-  /** The consumer of the surface this frame was rendered into; null in software mode. */
-  [[nodiscard]] std::shared_ptr<SurfaceFrameSource> getSurfaceFrameSource() override {
-    return mSurfaceFrames.lock();
-  }
-
-  /**
-   * Names the surface whose queue holds this frame.
-   *
-   * Weak on purpose: the surface owns the consumer and the composition owns the surface, so a buffer that
-   * outlives either of them reports no consumer rather than keeping a dead one alive.
-   */
-  void setSurfaceFrameSource(const std::shared_ptr<SurfaceFrameSource>& source) {
-    mSurfaceFrames = source;
+    mRelease(index, render);
+    return true;
   }
 
 private:
-  Owner<AVPixelBuffer>* owner;
-  int mWidth;
-  int mHeight;
-  int mIndex;
-  std::weak_ptr<SurfaceFrameSource> mSurfaceFrames;
+  std::mutex mMutex;
+  std::function<void(int, bool)> mRelease;
 };
+
+/**
+ * The PixelBuffer storage of a frame the decoder rendered into an Android output surface.
+ *
+ * The pixels live in the surface's producer/consumer queue (SurfaceFrameSource), not in this
+ * object. The storage only owns the MediaCodec output-buffer index until the frame is consumed or
+ * the last handle disappears, so the codec buffer is returned through RAII rather than a manual
+ * release() call. It is not a CPU mapping storage: lock() reports false and the native handle is
+ * exposed through the SurfaceFrameSource attached to the handle.
+ */
+class MediaCodecSurfaceBufferStorage final : public PixelBufferStorage {
+public:
+  MediaCodecSurfaceBufferStorage(std::shared_ptr<MediaCodecSurfaceOutputTarget> target,
+      const int width, const int height)
+    : mTarget(std::move(target)) {
+    mInfo.width = width;
+    mInfo.height = height;
+    mInfo.format = PixelFormat::kFormatSurface;
+    mInfo.storage = PixelBufferStorageType::NativeSurface;
+    mInfo.capabilities = static_cast<PixelBufferStorageCapability>(0);
+  }
+
+  [[nodiscard]] const PixelBufferInfo& info() const override {
+    return mInfo;
+  }
+
+  bool lock(PixelBufferLockMode, PixelBufferPlane*, uint32_t*) override {
+    return false;
+  }
+
+  void unlock() override {
+  }
+
+  void release() override {
+    releaseCodec(false);
+  }
+
+  int index() const {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    return mIndex;
+  }
+
+  void setIndex(const int index) {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    if (!mReleased) {
+      mIndex = index;
+    }
+  }
+
+  /** The decoder already released (and optionally rendered) this index itself. */
+  void clearIndex() {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    mIndex = -1;
+    mReleased = true;
+  }
+
+  /** Returns the codec buffer; idempotent, and a no-op when the codec is already gone. */
+  bool releaseCodec(const bool render) {
+    int index = -1;
+    std::shared_ptr<MediaCodecSurfaceOutputTarget> target;
+    {
+      const std::lock_guard<std::mutex> lock(mMutex);
+      if (mReleased) {
+        return false;
+      }
+      mReleased = true;
+      index = mIndex;
+      mIndex = -1;
+      target = mTarget;
+    }
+    if (index < 0 || target == nullptr) {
+      return false;
+    }
+    return target->release(index, render);
+  }
+
+private:
+  std::shared_ptr<MediaCodecSurfaceOutputTarget> mTarget;
+  PixelBufferInfo mInfo;
+  mutable std::mutex mMutex;
+  int mIndex = -1;
+  bool mReleased = false;
+};
+
+/** The MediaCodec-surface storage of @p frame, or null for a CPU/other frame. */
+inline std::shared_ptr<MediaCodecSurfaceBufferStorage> mediaCodecSurfaceStorage(
+    const std::shared_ptr<PixelBuffer>& frame) {
+  if (frame == nullptr || frame->format() != PixelFormat::kFormatSurface) {
+    return nullptr;
+  }
+  return std::dynamic_pointer_cast<MediaCodecSurfaceBufferStorage>(frame->storage());
+}
 
 } // namespace coral
 
 #endif // CORAL_CODEC_ANDROID_MEDIACODEC_BUFFER_H
-

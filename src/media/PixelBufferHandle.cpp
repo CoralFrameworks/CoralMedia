@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-#include <coral/media/PixelBufferHandle.h>
-
 #include <coral/media/PixelBuffer.h>
+
+#include <coral/media/PixelBufferCpu.h>
 
 #include <algorithm>
 #include <utility>
@@ -25,141 +25,112 @@ namespace coral {
 
 namespace {
 
-int rotationDegrees(const AVPixelBuffer::Rotation rotation) {
-  switch (rotation) {
-    case AVPixelBuffer::Rotation::kRotation_90: return 90;
-    case AVPixelBuffer::Rotation::kRotation_180: return 180;
-    case AVPixelBuffer::Rotation::kRotation_270: return 270;
-    case AVPixelBuffer::Rotation::kRotation_0:
-    default: return 0;
-  }
-}
-
-/** Adapts the existing CPU AVPixelBuffer subclasses to the new handle contract. */
-class LegacyCpuPixelBufferStorage final : public PixelBufferStorage {
+/** A pixel-less storage for the flags of a stream event (end of stream, discard). */
+class FlagsOnlyPixelBufferStorage final : public PixelBufferStorage {
 public:
-  explicit LegacyCpuPixelBufferStorage(std::shared_ptr<AVPixelBuffer> buffer)
-    : mBuffer(std::move(buffer)),
-      mInfo(makeInfo(mBuffer)) {
-  }
-
-  ~LegacyCpuPixelBufferStorage() override {
-    // Like the IOSurface, D3D11 and Android storages, releasing the handle must give the frame
-    // back to its decoder. A CPU frame with an owner recycles through AVPixelBuffer::release().
-    release();
+  FlagsOnlyPixelBufferStorage() {
+    mInfo.capabilities = static_cast<PixelBufferStorageCapability>(0);
   }
 
   [[nodiscard]] const PixelBufferInfo& info() const override {
     return mInfo;
   }
 
-  bool lock(const PixelBufferLockMode mode, PixelBufferPlane* planes,
-      uint32_t* planeCount) override {
-    if (mBuffer == nullptr || planes == nullptr || planeCount == nullptr) {
-      return false;
-    }
-    const auto writable = mode == PixelBufferLockMode::Write ||
-                          mode == PixelBufferLockMode::ReadWrite;
-    if (const auto bgra = mBuffer->asBgraPixelBuffer(); bgra != nullptr) {
-      planes[0] = { bgra->data(), bgra->width() * 4, bgra->width(), bgra->height() };
-      *planeCount = 1;
-      return true;
-    }
-    if (const auto rgba = dynamic_cast<RgbaPixelBuffer*>(mBuffer.get()); rgba != nullptr) {
-      planes[0] = { rgba->data(), rgba->width() * 4, rgba->width(), rgba->height() };
-      *planeCount = 1;
-      return true;
-    }
-    if (const auto i420 = mBuffer->asI420PixelBuffer(); i420 != nullptr) {
-      planes[0] = { writable ? i420->mutableDataY() : const_cast<uint8_t*>(i420->dataY()),
-        i420->strideY(), i420->width(), i420->height() };
-      planes[1] = { writable ? i420->mutableDataU() : const_cast<uint8_t*>(i420->dataU()),
-        i420->strideU(), (i420->width() + 1) / 2, (i420->height() + 1) / 2 };
-      planes[2] = { writable ? i420->mutableDataV() : const_cast<uint8_t*>(i420->dataV()),
-        i420->strideV(), (i420->width() + 1) / 2, (i420->height() + 1) / 2 };
-      *planeCount = 3;
-      return true;
-    }
-    if (const auto nv12 = mBuffer->asNV12PixelBuffer(); nv12 != nullptr) {
-      planes[0] = { writable ? nv12->mutableDataY() : const_cast<uint8_t*>(nv12->dataY()),
-        nv12->strideY(), nv12->width(), nv12->height() };
-      planes[1] = { writable ? nv12->mutableDataUV() : const_cast<uint8_t*>(nv12->dataUV()),
-        nv12->strideUV(), (nv12->width() + 1) / 2, (nv12->height() + 1) / 2 };
-      *planeCount = 2;
-      return true;
-    }
-    if (const auto p010 = mBuffer->asP010PixelBuffer(); p010 != nullptr) {
-      planes[0] = { writable ? p010->mutableDataY() : const_cast<uint8_t*>(p010->dataY()),
-        p010->strideY(), p010->width(), p010->height() };
-      planes[1] = { writable ? p010->mutableDataUV() : const_cast<uint8_t*>(p010->dataUV()),
-        p010->strideUV(), (p010->width() + 1) / 2, (p010->height() + 1) / 2 };
-      *planeCount = 2;
-      return true;
-    }
+  bool lock(PixelBufferLockMode, PixelBufferPlane*, uint32_t*) override {
     return false;
   }
 
   void unlock() override {
   }
 
-  void release() override {
-    if (mBuffer != nullptr) {
-      mBuffer->release();
-      mBuffer.reset();
-    }
-  }
-
 private:
-  static PixelBufferInfo makeInfo(const std::shared_ptr<AVPixelBuffer>& buffer) {
-    PixelBufferInfo info;
-    if (buffer == nullptr) {
-      return info;
-    }
-    info.width = buffer->width();
-    info.height = buffer->height();
-    info.format = buffer->getFormat();
-    info.storage = PixelBufferStorageType::Cpu;
-    info.capabilities = PixelBufferStorageCapability::CpuRead |
-                        PixelBufferStorageCapability::CpuWrite;
-    info.color = buffer->getColorInfo();
-    info.rotationDegrees = rotationDegrees(buffer->getRotation());
-    info.timeUs = buffer->timeUs();
-    return info;
-  }
-
-  std::shared_ptr<AVPixelBuffer> mBuffer;
   PixelBufferInfo mInfo;
 };
 
 } // namespace anonymous
 
-std::shared_ptr<PixelBuffer> PixelBuffer::create(std::shared_ptr<PixelBufferStorage> storage) {
+PixelBufferRef PixelBuffer::createFlagsOnly() {
+  return create(std::make_shared<FlagsOnlyPixelBufferStorage>());
+}
+
+PixelBufferRef PixelBuffer::create(std::shared_ptr<PixelBufferStorage> storage) {
   if (storage == nullptr) {
     return nullptr;
   }
-  return std::shared_ptr<PixelBuffer>(new PixelBuffer(std::move(storage)));
+  return PixelBufferRef(new PixelBuffer(std::move(storage)));
 }
 
-std::shared_ptr<PixelBuffer>
-PixelBuffer::fromAVPixelBuffer(const std::shared_ptr<AVPixelBuffer>& buffer) {
-  if (buffer == nullptr) {
+PixelBufferRef PixelBuffer::createCpu(const PixelFormat format, const int width,
+    const int height) {
+  auto storage = CpuPixelBufferStorage::create(format, width, height);
+  if (storage == nullptr) {
     return nullptr;
   }
-  return create(std::make_shared<LegacyCpuPixelBufferStorage>(buffer));
+  auto buffer = create(storage);
+  if (buffer != nullptr && (format == PixelFormat::kFormatBGRA ||
+                            format == PixelFormat::kFormatRGBA)) {
+    ColorInfo color;
+    color.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
+    color.colorRange = ColorInfo::RangeType::kRangeLimited;
+    color.colorTransfer = ColorInfo::TransferType::kTransferSDR;
+    buffer->setColorInfo(color);
+  }
+  return buffer;
 }
 
-PixelBuffer::PixelBuffer(std::shared_ptr<PixelBufferStorage> storage)
-  : mStorage(std::move(storage)) {
+PixelBufferRef PixelBuffer::createCpu(const PixelFormat format, const int width,
+    const int height, const std::vector<PixelBufferPlaneLayout>& planes) {
+  auto storage = CpuPixelBufferStorage::create(format, width, height, planes);
+  if (storage == nullptr) {
+    return nullptr;
+  }
+  auto buffer = create(storage);
+  if (buffer != nullptr && (format == PixelFormat::kFormatBGRA ||
+                            format == PixelFormat::kFormatRGBA)) {
+    ColorInfo color;
+    color.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
+    color.colorRange = ColorInfo::RangeType::kRangeLimited;
+    color.colorTransfer = ColorInfo::TransferType::kTransferSDR;
+    buffer->setColorInfo(color);
+  }
+  return buffer;
+}
+
+PixelBuffer::StorageRelease::~StorageRelease() {
+  release();
+}
+
+void PixelBuffer::StorageRelease::release() {
+  if (storage != nullptr && !released.exchange(true, std::memory_order_acq_rel)) {
+    storage->release();
+  }
+}
+
+PixelBuffer::PixelBuffer(std::shared_ptr<PixelBufferStorage> storage,
+    std::shared_ptr<StorageRelease> release)
+  : mStorage(std::move(storage)),
+    mInfo(mStorage->info()),
+    mReleaseGuard(release != nullptr
+                    ? std::move(release)
+                    : std::make_shared<StorageRelease>(mStorage)) {
 }
 
 PixelBuffer::~PixelBuffer() = default;
 
 const PixelBufferInfo& PixelBuffer::info() const {
-  return mStorage->info();
+  return mInfo;
 }
 
 const std::shared_ptr<PixelBufferStorage>& PixelBuffer::storage() const {
   return mStorage;
+}
+
+PixelBufferRef PixelBuffer::cloneHandle() const {
+  auto clone = PixelBufferRef(new PixelBuffer(mStorage, mReleaseGuard));
+  clone->mInfo = mInfo;
+  clone->mKeepAlive = mKeepAlive;
+  clone->mSurfaceFrameSource = mSurfaceFrameSource;
+  return clone;
 }
 
 void PixelBuffer::setKeepAlive(std::shared_ptr<void> keepAlive) {
@@ -170,20 +141,100 @@ const std::shared_ptr<void>& PixelBuffer::keepAlive() const {
   return mKeepAlive;
 }
 
+void PixelBuffer::setSurfaceFrameSource(std::shared_ptr<SurfaceFrameSource> source) {
+  mSurfaceFrameSource = std::move(source);
+}
+
+const std::shared_ptr<SurfaceFrameSource>& PixelBuffer::surfaceFrameSource() const {
+  return mSurfaceFrameSource;
+}
+
 int PixelBuffer::width() const {
-  return mStorage->info().width;
+  return mInfo.width;
 }
 
 int PixelBuffer::height() const {
-  return mStorage->info().height;
+  return mInfo.height;
 }
 
 PixelFormat PixelBuffer::format() const {
-  return mStorage->info().format;
+  return mInfo.format;
 }
 
 int64_t PixelBuffer::timeUs() const {
-  return mStorage->info().timeUs;
+  return mInfo.timeUs;
+}
+
+int64_t PixelBuffer::durationUs() const {
+  return mInfo.durationUs;
+}
+
+void PixelBuffer::setTimeUs(const int64_t timeUs) {
+  mInfo.timeUs = timeUs;
+}
+
+void PixelBuffer::setDurationUs(const int64_t durationUs) {
+  mInfo.durationUs = durationUs;
+}
+
+void PixelBuffer::setColorInfo(const ColorInfo& color) {
+  mInfo.color = color;
+}
+
+void PixelBuffer::setRotationDegrees(const int rotationDegrees) {
+  mInfo.rotationDegrees = ((rotationDegrees % 360) + 360) % 360;
+}
+
+void PixelBuffer::setFlags(const PixelBufferFlags flags) {
+  mInfo.flags = flags;
+}
+
+void PixelBuffer::addFlag(const PixelBufferFlags flag) {
+  mInfo.flags = mInfo.flags | flag;
+}
+
+void PixelBuffer::setSkippedOutputBufferCount(const int count) {
+  mInfo.skippedOutputBufferCount = count;
+}
+
+PixelBufferFlags PixelBuffer::flags() const {
+  return mInfo.flags;
+}
+
+bool PixelBuffer::hasFlag(const PixelBufferFlags flag) const {
+  return hasPixelBufferFlag(mInfo.flags, flag);
+}
+
+bool PixelBuffer::isEndOfStream() const {
+  return hasFlag(PixelBufferFlags::EndOfStream);
+}
+
+bool PixelBuffer::isDiscard() const {
+  return hasFlag(PixelBufferFlags::Discard);
+}
+
+bool PixelBuffer::isKeyFrame() const {
+  return hasFlag(PixelBufferFlags::KeyFrame);
+}
+
+bool PixelBuffer::isFirstSample() const {
+  return hasFlag(PixelBufferFlags::FirstSample);
+}
+
+bool PixelBuffer::isLastSample() const {
+  return hasFlag(PixelBufferFlags::LastSample);
+}
+
+bool PixelBuffer::isCodecConfig() const {
+  return hasFlag(PixelBufferFlags::CodecConfig);
+}
+
+bool PixelBuffer::hasSupplementalData() const {
+  return hasFlag(PixelBufferFlags::HasSupplementalData);
+}
+
+int PixelBuffer::skippedOutputBufferCount() const {
+  return mInfo.skippedOutputBufferCount;
 }
 
 bool PixelBuffer::lock(const PixelBufferLockMode mode, PixelBufferPlane* planes,
@@ -198,10 +249,6 @@ void PixelBuffer::unlock() {
 bool PixelBuffer::nativeHandle(const PixelBufferNativeHandleKind kind, void** handle,
     uint32_t* subresource) const {
   return mStorage->nativeHandle(kind, handle, subresource);
-}
-
-void PixelBuffer::release() {
-  mStorage->release();
 }
 
 bool PixelBuffer::acquireKeyedMutex(const uint64_t key, const uint32_t timeoutMilliseconds) {

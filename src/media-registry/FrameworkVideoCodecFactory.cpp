@@ -142,7 +142,7 @@ public:
     ++queued_;
   }
 
-  std::shared_ptr<AVPixelBuffer> dequeueOutputBuffer() override {
+  std::shared_ptr<PixelBuffer> dequeueOutputBuffer() override {
     auto output = active_->dequeueOutputBuffer();
     if (output != nullptr) {
       ++outputs_;
@@ -171,7 +171,7 @@ public:
     return output;
   }
 
-  void releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer>& outputBuffer, const bool render) override {
+  void releaseOutputBuffer(const std::shared_ptr<PixelBuffer>& outputBuffer, const bool render) override {
     active_->releaseOutputBuffer(outputBuffer, render);
   }
 

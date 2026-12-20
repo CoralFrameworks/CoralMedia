@@ -18,13 +18,12 @@
 
 #include "DarwinVideoEncoder.h"
 
-#include "DarwinHardwarePixelBuffer.h"
 #include "DarwinMediaUtils.h"
-
-#include <coral/codec/HardwareVideo.h>
 
 #include <coral/media/Definitions.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <coral/media/Utilities.h>
 #include <minilog/log.h>
 
@@ -288,11 +287,16 @@ bool DarwinVideoEncoder::configure(const std::shared_ptr<MediaFormat>& format,
   }
 
   if (mAlpha) {
-    mInputBuffer = std::make_shared<BgraPixelBuffer>(mWidth, mHeight);
+    mInputBuffer = PixelBuffer::createCpu(PixelFormat::kFormatBGRA, mWidth, mHeight);
   } else if (format->getPixelFormat() == PixelFormat::kFormatP010) {
-    mInputBuffer = std::make_shared<P010PixelBuffer>(mWidth, mHeight);
+    mInputBuffer = PixelBuffer::createCpu(PixelFormat::kFormatP010, mWidth, mHeight);
   } else {
-    mInputBuffer = std::make_shared<NV12PixelBuffer>(mWidth, mHeight);
+    mInputBuffer = PixelBuffer::createCpu(PixelFormat::kFormatNV12, mWidth, mHeight);
+  }
+  if (mInputBuffer == nullptr) {
+    MINILOG_ERROR("failed to allocate the video encoder input frame");
+    release();
+    return false;
   }
   mPacketBuffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeVideo);
 
@@ -422,7 +426,7 @@ void DarwinVideoEncoder::release() {
   mOutputColorInfo = ColorInfo();
 }
 
-std::shared_ptr<AVPixelBuffer> DarwinVideoEncoder::dequeueInputBuffer() {
+std::shared_ptr<PixelBuffer> DarwinVideoEncoder::dequeueInputBuffer() {
   if (!mConfigured || mSession == nullptr || mInputBuffer == nullptr) {
     return nullptr;
   }
@@ -431,11 +435,14 @@ std::shared_ptr<AVPixelBuffer> DarwinVideoEncoder::dequeueInputBuffer() {
   }
   mInputDequeued = true;
   // The buffer held the flags and the time of the frame it was given for before.
-  mInputBuffer->clear();
+  mInputBuffer->setFlags(PixelBufferFlags::None);
+  mInputBuffer->setTimeUs(0);
+  mInputBuffer->setDurationUs(0);
+  mInputBuffer->setSkippedOutputBufferCount(0);
   return mInputBuffer;
 }
 
-void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) {
+void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) {
   if (!inputBuffer || !mConfigured || mSession == nullptr) {
     return;
   }
@@ -450,12 +457,19 @@ void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBu
 
   CVPixelBufferRef pixelBuffer = nullptr;
   bool hardwareInput = false;
-  if (const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(inputBuffer);
-      hardware != nullptr) {
-    // Zero-copy: the frame is the pixel buffer the producer wrote, which the session reads in place.
-    hardwareInput = true;
-    pixelBuffer = retainHardwareFrame(hardware);
-  } else {
+  void* nativeSurface = nullptr;
+  uint32_t nativeSubresource = 0;
+  if (hasPixelBufferCapability(inputBuffer->info().capabilities,
+        PixelBufferStorageCapability::TextureSample) &&
+      inputBuffer->nativeHandle(PixelBufferNativeHandleKind::IOSurface, &nativeSurface,
+        &nativeSubresource) &&
+      nativeSurface != nullptr) {
+    // Zero-copy: the frame is an IOSurface the producer wrote, which the session reads in place
+    // through a CVPixelBufferRef created at this VideoToolbox boundary.
+    pixelBuffer = retainHardwareFrame(inputBuffer);
+    hardwareInput = pixelBuffer != nullptr;
+  }
+  if (pixelBuffer == nullptr) {
     if (inputBuffer->width() != mWidth || inputBuffer->height() != mHeight) {
       MINILOG_ERROR("the video encoder takes {}x{} frames, the frame is {}x{}", mWidth, mHeight,
         inputBuffer->width(), inputBuffer->height());
@@ -507,52 +521,47 @@ void DarwinVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBu
 }
 
 CVPixelBufferRef DarwinVideoEncoder::retainHardwareFrame(
-  const std::shared_ptr<HardwarePixelBuffer>& hardware) {
-  // Normally the decoder's hardware frames are NV12. The EffectEngine's Apple IOSurface encoder
-  // path is BGRA, which VideoToolbox accepts for the 8-bit encoders too. Alpha HEVC uses kRgba
-  // as before.
-  if ((!mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kNv12 &&
-       hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kRgba) ||
-      (mAlpha && hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kRgba)) {
-    MINILOG_ERROR("the video encoder cannot consume texture format {}",
-      static_cast<int>(hardware->getTextureFormat()));
+  const std::shared_ptr<PixelBuffer>& frame) {
+  if (frame == nullptr) {
+    return nullptr;
+  }
+  void* native = nullptr;
+  uint32_t subresource = 0;
+  if (!frame->nativeHandle(PixelBufferNativeHandleKind::IOSurface, &native, &subresource) ||
+      native == nullptr) {
+    MINILOG_ERROR("the hardware frame carries no IOSurface");
     return nullptr;
   }
   CVPixelBufferRef pixelBuffer = nullptr;
-  if (const auto darwinFrame = std::dynamic_pointer_cast<DarwinHardwarePixelBuffer>(hardware);
-      darwinFrame != nullptr) {
-    pixelBuffer = darwinFrame->getPixelBuffer();
-  } else if (const auto native = hardware->getNativeTexture(); native != nullptr) {
-    // A hardware buffer of another backend still names its texture through the interface; on Darwin
-    // that texture is the pixel buffer.
-    pixelBuffer = static_cast<CVPixelBufferRef>(native);
-  }
-  if (pixelBuffer == nullptr) {
-    MINILOG_ERROR("the hardware frame carries no pixel buffer");
+  const auto createStatus = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault,
+    static_cast<IOSurfaceRef>(native), nullptr, &pixelBuffer);
+  if (createStatus != kCVReturnSuccess || pixelBuffer == nullptr) {
+    MINILOG_ERROR("the video encoder could not wrap the IOSurface of a hardware frame: {}",
+      static_cast<int>(createStatus));
     return nullptr;
   }
   const auto pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer);
   const bool packed = pixelFormat == kCVPixelFormatType_32BGRA ||
                       pixelFormat == kCVPixelFormatType_32RGBA;
   const bool biPlanar420 = pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
-                           pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+                           pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+                           pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                           pixelFormat == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
   const bool rgba16 = pixelFormat == kCVPixelFormatType_64RGBAHalf;
   if ((!mAlpha && !biPlanar420 && !packed && !rgba16) || (mAlpha && !packed)) {
-    // The texture is reported as NV12; a pixel buffer of another format would be encoded as if it
-    // were, which the compressor accepts and turns into a broken picture.
-    MINILOG_ERROR("the video encoder takes bi-planar 4:2:0 frames, the frame holds the pixel format {}",
+    // A pixel buffer of another format would be encoded as if it were the requested one, which
+    // the compressor accepts and turns into a broken picture.
+    MINILOG_ERROR("the video encoder cannot consume the hardware frame's pixel format {}",
       static_cast<unsigned>(pixelFormat));
+    CVPixelBufferRelease(pixelBuffer);
     return nullptr;
   }
-  // The session keeps its own reference while it encodes the frame; this one keeps the frame alive
-  // until the submission returned, and is released right after it.
-  CVPixelBufferRetain(pixelBuffer);
   return pixelBuffer;
 }
 
 CVPixelBufferRef DarwinVideoEncoder::createPixelBuffer() const {
   const bool p010 = mInputBuffer != nullptr &&
-                    mInputBuffer->getFormat() == PixelFormat::kFormatP010;
+                    mInputBuffer->format() == PixelFormat::kFormatP010;
   const auto attributes = createPixelBufferAttributes(mAlpha, p010);
   if (attributes == nullptr) {
     MINILOG_ERROR("the attributes of the encoder pixel buffer could not be created");
@@ -575,7 +584,7 @@ CVPixelBufferRef DarwinVideoEncoder::createPixelBuffer() const {
 }
 
 CVPixelBufferRef DarwinVideoEncoder::copyFrameToPixelBuffer(
-  const std::shared_ptr<AVPixelBuffer>& frame) {
+  const std::shared_ptr<PixelBuffer>& frame) {
   const auto pixelBuffer = createPixelBuffer();
   if (pixelBuffer == nullptr) {
     return nullptr;
@@ -594,30 +603,42 @@ CVPixelBufferRef DarwinVideoEncoder::copyFrameToPixelBuffer(
   return pixelBuffer;
 }
 
-bool DarwinVideoEncoder::copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& frame,
+bool DarwinVideoEncoder::copyFramePlanes(const std::shared_ptr<PixelBuffer>& frame,
   CVPixelBufferRef destination) {
+  if (frame == nullptr) {
+    return false;
+  }
+  const auto info = frame->info();
+  if (info.width != mWidth || info.height != mHeight) {
+    return false;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard frameLock(frame);
+  if (!frameLock.lock(PixelBufferLockMode::Read, planes, &planeCount)) {
+    MINILOG_ERROR("the video encoder could not lock the input frame");
+    return false;
+  }
+
   if (mAlpha) {
     auto* pixels = static_cast<uint8_t*>(CVPixelBufferGetBaseAddress(destination));
     const auto stride = CVPixelBufferGetBytesPerRow(destination);
     const size_t rowBytes = static_cast<size_t>(mWidth) * 4;
-    if (pixels == nullptr || stride < rowBytes) {
+    if (pixels == nullptr || stride < rowBytes || planeCount < 1 || planes[0].data == nullptr ||
+        planes[0].rowBytes < static_cast<int>(rowBytes) || planes[0].width < mWidth ||
+        planes[0].height < mHeight) {
       return false;
     }
-    if (const auto bgra = frame->asBgraPixelBuffer(); bgra != nullptr &&
-        bgra->width() == mWidth && bgra->height() == mHeight) {
+    if (info.format == PixelFormat::kFormatBGRA) {
       for (int row = 0; row < mHeight; ++row) {
         std::memcpy(pixels + static_cast<ptrdiff_t>(row) * stride,
-          bgra->data() + static_cast<ptrdiff_t>(row) * mWidth * 4, rowBytes);
+          planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes, rowBytes);
       }
       return true;
     }
-    if (frame->getFormat() == PixelFormat::kFormatRGBA) {
-      const auto rgba = std::dynamic_pointer_cast<RgbaPixelBuffer>(frame);
-      if (rgba == nullptr || rgba->width() != mWidth || rgba->height() != mHeight) {
-        return false;
-      }
+    if (info.format == PixelFormat::kFormatRGBA) {
       for (int row = 0; row < mHeight; ++row) {
-        const auto* source = rgba->data() + static_cast<ptrdiff_t>(row) * mWidth * 4;
+        const auto* source = planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes;
         auto* target = pixels + static_cast<ptrdiff_t>(row) * stride;
         for (int column = 0; column < mWidth; ++column) {
           target[column * 4] = source[column * 4 + 2];
@@ -629,9 +650,10 @@ bool DarwinVideoEncoder::copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& f
       return true;
     }
     MINILOG_ERROR("an HEVC alpha encoder takes BGRA or RGBA frames, the frame is {}",
-      static_cast<int>(frame->getFormat()));
+      static_cast<int>(frame->format()));
     return false;
   }
+
   auto* luma = static_cast<uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(destination, 0));
   auto* chroma = static_cast<uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(destination, 1));
   const auto lumaStride = CVPixelBufferGetBytesPerRowOfPlane(destination, 0);
@@ -640,99 +662,77 @@ bool DarwinVideoEncoder::copyFramePlanes(const std::shared_ptr<AVPixelBuffer>& f
     MINILOG_ERROR("the encoder pixel buffer has no planes");
     return false;
   }
-  if (const auto nv12 = frame->asNV12PixelBuffer(); nv12 != nullptr) {
-    return copyNV12Planes(*nv12, luma, lumaStride, chroma, chromaStride);
+  const auto chromaRows = (mHeight + 1) / 2;
+  const auto copyLumaBytes = [&](const uint8_t* source, const int rowBytes) {
+    const auto bytes = static_cast<size_t>(std::min(mWidth, rowBytes));
+    if (bytes == 0) {
+      return false;
+    }
+    for (int row = 0; row < mHeight; ++row) {
+      std::memcpy(luma + static_cast<ptrdiff_t>(row) * lumaStride,
+        source + static_cast<ptrdiff_t>(row) * rowBytes, bytes);
+    }
+    return true;
+  };
+
+  if (info.format == PixelFormat::kFormatNV12 && planeCount >= 2 &&
+      planes[0].data != nullptr && planes[1].data != nullptr && planes[0].rowBytes > 0 &&
+      planes[1].rowBytes > 0) {
+    const auto chromaWidth = (mWidth + 1) / 2;
+    const auto chromaBytes = std::min(static_cast<size_t>(chromaWidth * 2),
+      static_cast<size_t>(planes[1].rowBytes));
+    if (!copyLumaBytes(planes[0].data, planes[0].rowBytes) || chromaBytes == 0) {
+      return false;
+    }
+    for (int row = 0; row < chromaRows; ++row) {
+      std::memcpy(chroma + static_cast<ptrdiff_t>(row) * chromaStride,
+        planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes, chromaBytes);
+    }
+    return true;
   }
-  if (const auto i420 = frame->asI420PixelBuffer(); i420 != nullptr) {
-    return copyI420Planes(*i420, luma, lumaStride, chroma, chromaStride);
+  if (info.format == PixelFormat::kFormatI420 && planeCount >= 3 &&
+      planes[0].data != nullptr && planes[1].data != nullptr && planes[2].data != nullptr &&
+      planes[0].rowBytes > 0 && planes[1].rowBytes > 0 && planes[2].rowBytes > 0) {
+    // The destination chroma plane is interleaved: the compressor reads the 420v layout.
+    const auto columns = static_cast<size_t>(std::min({ (mWidth + 1) / 2, planes[1].rowBytes,
+      planes[2].rowBytes }));
+    if (!copyLumaBytes(planes[0].data, planes[0].rowBytes) || columns == 0) {
+      return false;
+    }
+    for (int row = 0; row < chromaRows; ++row) {
+      const auto* u = planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes;
+      const auto* v = planes[2].data + static_cast<ptrdiff_t>(row) * planes[2].rowBytes;
+      auto* target = chroma + static_cast<ptrdiff_t>(row) * chromaStride;
+      for (size_t column = 0; column < columns; ++column) {
+        target[2 * column] = u[column];
+        target[2 * column + 1] = v[column];
+      }
+    }
+    return true;
   }
-  if (const auto p010 = frame->asP010PixelBuffer(); p010 != nullptr) {
-    return copyP010Planes(*p010, luma, lumaStride, chroma, chromaStride);
+  if (info.format == PixelFormat::kFormatP010 && planeCount >= 2 &&
+      planes[0].data != nullptr && planes[1].data != nullptr && planes[0].rowBytes > 0 &&
+      planes[1].rowBytes > 0) {
+    const auto chromaWidth = (mWidth + 1) / 2;
+    const auto chromaBytes = std::min(static_cast<size_t>(chromaWidth * 4),
+      static_cast<size_t>(planes[1].rowBytes));
+    const auto lumaBytes = static_cast<size_t>(std::min(mWidth * 2, planes[0].rowBytes));
+    if (lumaBytes == 0 || chromaBytes == 0) {
+      return false;
+    }
+    for (int row = 0; row < mHeight; ++row) {
+      std::memcpy(luma + static_cast<ptrdiff_t>(row) * lumaStride,
+        planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes, lumaBytes);
+    }
+    for (int row = 0; row < chromaRows; ++row) {
+      std::memcpy(chroma + static_cast<ptrdiff_t>(row) * chromaStride,
+        planes[1].data + static_cast<ptrdiff_t>(row) * planes[1].rowBytes, chromaBytes);
+    }
+    return true;
   }
   MINILOG_ERROR("the video encoder takes nv12, i420 or p010 frames, the frame is the pixel format {}",
-    static_cast<int>(frame->getFormat()));
+    static_cast<int>(frame->format()));
   return false;
-}
-
-bool DarwinVideoEncoder::copyNV12Planes(const NV12PixelBuffer& source, uint8_t* luma,
-  size_t lumaStride, uint8_t* chroma, size_t chromaStride) const {
-  if (source.strideY() <= 0 || source.strideUV() <= 0) {
-    return false;
-  }
-  const auto lumaBytes = std::min(static_cast<size_t>(mWidth),
-    static_cast<size_t>(source.strideY()));
-  // The interleaved chroma row of the picture is two bytes per sample, and the source may pad it.
-  const auto chromaBytes = std::min(static_cast<size_t>(2 * ((mWidth + 1) / 2)),
-    static_cast<size_t>(source.strideUV()));
-  if (lumaBytes == 0 || chromaBytes == 0) {
-    return false;
-  }
-  const auto chromaRows = (mHeight + 1) / 2;
-  for (int row = 0; row < mHeight; ++row) {
-    memcpy(luma + static_cast<ptrdiff_t>(row) * lumaStride,
-      source.dataY() + static_cast<ptrdiff_t>(row) * source.strideY(), lumaBytes);
-  }
-  for (int row = 0; row < chromaRows; ++row) {
-    memcpy(chroma + static_cast<ptrdiff_t>(row) * chromaStride,
-      source.dataUV() + static_cast<ptrdiff_t>(row) * source.strideUV(), chromaBytes);
-  }
-  return true;
-}
-
-bool DarwinVideoEncoder::copyP010Planes(const P010PixelBuffer& source, uint8_t* luma,
-  size_t lumaStride, uint8_t* chroma, size_t chromaStride) const {
-  if (source.strideY() <= 0 || source.strideUV() <= 0) {
-    return false;
-  }
-  const auto lumaBytes = std::min(static_cast<size_t>(mWidth) * 2,
-    static_cast<size_t>(source.strideY()));
-  const auto chromaBytes = std::min(
-    static_cast<size_t>((mWidth + 1) / 2) * 4, static_cast<size_t>(source.strideUV()));
-  if (lumaBytes == 0 || chromaBytes == 0) {
-    return false;
-  }
-  const auto chromaRows = (mHeight + 1) / 2;
-  for (int row = 0; row < mHeight; ++row) {
-    memcpy(luma + static_cast<ptrdiff_t>(row) * lumaStride,
-      source.dataY() + static_cast<ptrdiff_t>(row) * source.strideY(), lumaBytes);
-  }
-  for (int row = 0; row < chromaRows; ++row) {
-    memcpy(chroma + static_cast<ptrdiff_t>(row) * chromaStride,
-      source.dataUV() + static_cast<ptrdiff_t>(row) * source.strideUV(), chromaBytes);
-  }
-  return true;
-}
-
-bool DarwinVideoEncoder::copyI420Planes(const I420PixelBuffer& source, uint8_t* luma,
-  size_t lumaStride, uint8_t* chroma, size_t chromaStride) const {
-  if (source.strideY() <= 0 || source.strideU() <= 0 || source.strideV() <= 0) {
-    return false;
-  }
-  const auto chromaWidth = (mWidth + 1) / 2;
-  const auto lumaBytes = std::min(static_cast<size_t>(mWidth),
-    static_cast<size_t>(source.strideY()));
-  const auto columns = std::min(
-    std::min(static_cast<size_t>(chromaWidth), static_cast<size_t>(source.strideU())),
-    static_cast<size_t>(source.strideV()));
-  if (lumaBytes == 0 || columns == 0) {
-    return false;
-  }
-  const auto chromaRows = (mHeight + 1) / 2;
-  for (int row = 0; row < mHeight; ++row) {
-    memcpy(luma + static_cast<ptrdiff_t>(row) * lumaStride,
-      source.dataY() + static_cast<ptrdiff_t>(row) * source.strideY(), lumaBytes);
-  }
-  for (int row = 0; row < chromaRows; ++row) {
-    const auto* u = source.dataU() + static_cast<ptrdiff_t>(row) * source.strideU();
-    const auto* v = source.dataV() + static_cast<ptrdiff_t>(row) * source.strideV();
-    auto* target = chroma + static_cast<ptrdiff_t>(row) * chromaStride;
-    // The destination chroma plane is interleaved: the compressor reads the 420v layout.
-    for (size_t column = 0; column < columns; ++column) {
-      target[2 * column] = u[column];
-      target[2 * column + 1] = v[column];
-    }
-  }
-  return true;
 }
 
 void DarwinVideoEncoder::compressionOutputCallback(void* outputCallbackRefCon,

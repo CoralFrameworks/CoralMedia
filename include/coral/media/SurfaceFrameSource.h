@@ -23,7 +23,7 @@
 
 namespace coral {
 
-class AVPixelBuffer;
+class PixelBuffer;
 
 /**
  * The consumer of the surface a decoder renders into.
@@ -49,8 +49,8 @@ public:
    * @param error          set when a frame was expected and could not be produced.
    * @return the frame, or null when none was queued, which is the normal answer when the decoder is behind.
    */
-  [[nodiscard]] virtual std::shared_ptr<AVPixelBuffer> acquireSurfaceFrame(int width, int height,
-    int64_t expectedTimeUs, std::string* error) = 0;
+  [[nodiscard]] virtual std::shared_ptr<PixelBuffer>
+  acquireSurfaceFrame(int width, int height, int64_t expectedTimeUs, std::string* error) = 0;
 };
 
 } // namespace coral

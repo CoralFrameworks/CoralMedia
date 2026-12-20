@@ -19,6 +19,7 @@
 #include "WmfMediaUtils.h"
 
 #include <coral/media/Definitions.h>
+#include <coral/media/PixelBufferLockGuard.h>
 #include <minilog/log.h>
 
 #include <codecapi.h>
@@ -232,11 +233,15 @@ bool WmfVideoEncoder::createInputMediaType() {
   mSwapChromaPlanes = subType == MFVideoFormat_YV12;
 
   if (subType == MFVideoFormat_NV12) {
-    mInputBuffer = std::make_shared<NV12PixelBuffer>(mWidth, mHeight);
+    mInputBuffer = PixelBuffer::createCpu(PixelFormat::kFormatNV12, mWidth, mHeight);
   } else if (subType == MFVideoFormat_IYUV || subType == MFVideoFormat_YV12) {
-    mInputBuffer = std::make_shared<I420PixelBuffer>(mWidth, mHeight);
+    mInputBuffer = PixelBuffer::createCpu(PixelFormat::kFormatI420, mWidth, mHeight);
   } else {
     MINILOG_ERROR("the video encoder input pixel format is not supported");
+    return false;
+  }
+  if (mInputBuffer == nullptr) {
+    MINILOG_ERROR("failed to allocate the video encoder input frame");
     return false;
   }
   return true;
@@ -299,16 +304,19 @@ void WmfVideoEncoder::release() {
   mConfigured = false;
 }
 
-std::shared_ptr<AVPixelBuffer> WmfVideoEncoder::dequeueInputBuffer() {
+std::shared_ptr<PixelBuffer> WmfVideoEncoder::dequeueInputBuffer() {
   if (!mConfigured || mInputEndOfStream || mInputDequeued || mInputBuffer == nullptr) {
     return nullptr;
   }
   mInputDequeued = true;
-  mInputBuffer->clear();
+  mInputBuffer->setFlags(PixelBufferFlags::None);
+  mInputBuffer->setTimeUs(0);
+  mInputBuffer->setDurationUs(0);
+  mInputBuffer->setSkippedOutputBufferCount(0);
   return mInputBuffer;
 }
 
-void WmfVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffer) {
+void WmfVideoEncoder::queueInputBuffer(std::shared_ptr<PixelBuffer> inputBuffer) {
   if (!inputBuffer || !mTransform.isValid()) {
     return;
   }
@@ -338,54 +346,71 @@ void WmfVideoEncoder::queueInputBuffer(std::shared_ptr<AVPixelBuffer> inputBuffe
   }
 }
 
-void WmfVideoEncoder::recycleInputBuffer(const std::shared_ptr<AVPixelBuffer>& inputBuffer) {
+void WmfVideoEncoder::recycleInputBuffer(const std::shared_ptr<PixelBuffer>& inputBuffer) {
   if (inputBuffer != nullptr && inputBuffer == mInputBuffer) {
     mInputDequeued = false;
   }
 }
 
-bool WmfVideoEncoder::createFrameSample(const std::shared_ptr<AVPixelBuffer>& frame,
+bool WmfVideoEncoder::createFrameSample(const std::shared_ptr<PixelBuffer>& frame,
   Microsoft::WRL::ComPtr<IMFSample>& sample,
   const int64_t timeUs) {
   const auto width = mWidth;
   const auto height = mHeight;
   const auto chromaWidth = (width + 1) / 2;
   const auto chromaHeight = (height + 1) / 2;
+  if (frame == nullptr) {
+    return false;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard frameLock(frame);
+  if (!frameLock.lock(PixelBufferLockMode::Read, planes, &planeCount)) {
+    MINILOG_ERROR("the video encoder could not lock its input frame");
+    return false;
+  }
+  const auto info = frame->info();
+  if (info.width < width || info.height < height) {
+    return false;
+  }
 
   std::vector<uint8_t> data;
   if (mInputSubType == MFVideoFormat_NV12) {
-    const auto nv12 = frame->asNV12PixelBuffer();
-    if (nv12 == nullptr) {
+    if (info.format != PixelFormat::kFormatNV12 || planeCount < 2 ||
+        planes[0].data == nullptr || planes[1].data == nullptr || planes[0].rowBytes <= 0 ||
+        planes[1].rowBytes <= 0) {
       MINILOG_ERROR("the nv12 frame buffer is expected by the video encoder");
       return false;
     }
-    data.resize(static_cast<size_t>(nv12->strideY()) * height +
-                static_cast<size_t>(nv12->strideUV()) * chromaHeight);
-    copyPlane(data.data(), nv12->strideY(), nv12->dataY(), nv12->strideY(), height,
-      std::min(width, nv12->strideY()));
-    copyPlane(data.data() + static_cast<ptrdiff_t>(nv12->strideY()) * height, nv12->strideUV(),
-      nv12->dataUV(), nv12->strideUV(), chromaHeight,
-      std::min(chromaWidth * 2, nv12->strideUV()));
+    const auto strideY = planes[0].rowBytes;
+    const auto strideUV = planes[1].rowBytes;
+    data.resize(static_cast<size_t>(strideY) * height +
+                static_cast<size_t>(strideUV) * chromaHeight);
+    copyPlane(data.data(), strideY, planes[0].data, strideY, height,
+      std::min(width, strideY));
+    copyPlane(data.data() + static_cast<ptrdiff_t>(strideY) * height, strideUV,
+      planes[1].data, strideUV, chromaHeight, std::min(chromaWidth * 2, strideUV));
   } else {
-    const auto i420 = frame->asI420PixelBuffer();
-    if (i420 == nullptr) {
+    if (info.format != PixelFormat::kFormatI420 || planeCount < 3 ||
+        planes[0].data == nullptr || planes[1].data == nullptr || planes[2].data == nullptr ||
+        planes[0].rowBytes <= 0 || planes[1].rowBytes <= 0 || planes[2].rowBytes <= 0) {
       MINILOG_ERROR("the i420 frame buffer is expected by the video encoder");
       return false;
     }
-    const auto strideY = i420->strideY();
-    const auto strideU = i420->strideU();
-    const auto strideV = i420->strideV();
+    const auto strideY = planes[0].rowBytes;
+    const auto strideU = planes[1].rowBytes;
+    const auto strideV = planes[2].rowBytes;
     data.resize(static_cast<size_t>(strideY) * height +
                 static_cast<size_t>(strideU + strideV) * chromaHeight);
-    copyPlane(data.data(), strideY, i420->dataY(), strideY, height, std::min(width, strideY));
+    copyPlane(data.data(), strideY, planes[0].data, strideY, height, std::min(width, strideY));
     auto* u = data.data() + static_cast<ptrdiff_t>(strideY) * height;
     auto* v = u + static_cast<ptrdiff_t>(strideU) * chromaHeight;
     if (mSwapChromaPlanes) {
-      copyPlane(v, strideV, i420->dataU(), strideU, chromaHeight, std::min(chromaWidth, strideU));
-      copyPlane(u, strideU, i420->dataV(), strideV, chromaHeight, std::min(chromaWidth, strideV));
+      copyPlane(v, strideV, planes[1].data, strideU, chromaHeight, std::min(chromaWidth, strideU));
+      copyPlane(u, strideU, planes[2].data, strideV, chromaHeight, std::min(chromaWidth, strideV));
     } else {
-      copyPlane(u, strideU, i420->dataU(), strideU, chromaHeight, std::min(chromaWidth, strideU));
-      copyPlane(v, strideV, i420->dataV(), strideV, chromaHeight, std::min(chromaWidth, strideV));
+      copyPlane(u, strideU, planes[1].data, strideU, chromaHeight, std::min(chromaWidth, strideU));
+      copyPlane(v, strideV, planes[2].data, strideV, chromaHeight, std::min(chromaWidth, strideV));
     }
   }
 

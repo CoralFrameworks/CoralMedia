@@ -179,7 +179,7 @@ bool encodeVideo(std::vector<EncodedPacket>& packets, std::shared_ptr<MediaForma
   };
 
   for (int index = 0; index < VIDEO_FRAME_COUNT; ++index) {
-    std::shared_ptr<AVPixelBuffer> input;
+    std::shared_ptr<PixelBuffer> input;
     int guard = 0;
     while (input == nullptr && guard++ < 1000) {
       input = encoder.dequeueInputBuffer();
@@ -192,36 +192,57 @@ bool encodeVideo(std::vector<EncodedPacket>& packets, std::shared_ptr<MediaForma
     }
     // Fills the encoder input frame with the generated i420 frame.
     const auto source = generateI420Frame(VIDEO_WIDTH, VIDEO_HEIGHT, index);
-    if (input->getFormat() == PixelFormat::kFormatI420) {
-      auto i420 = input->asI420PixelBuffer();
+    if (source == nullptr || input == nullptr) {
+      return false;
+    }
+    PixelBufferPlane sourcePlanes[4] = {};
+    PixelBufferPlane targetPlanes[4] = {};
+    uint32_t sourceCount = 0;
+    uint32_t targetCount = 0;
+    PixelBufferLockGuard sourceLock(source);
+    if (!sourceLock.lock(PixelBufferLockMode::Read, sourcePlanes, &sourceCount) ||
+        sourceCount < 3) {
+      return false;
+    }
+    PixelBufferLockGuard targetLock(input);
+    if (!targetLock.lock(PixelBufferLockMode::Write, targetPlanes, &targetCount)) {
+      return false;
+    }
+    const auto format = input->format();
+    if (format == PixelFormat::kFormatI420 && targetCount >= 3) {
       for (int row = 0; row < VIDEO_HEIGHT; ++row) {
-        memcpy(i420->mutableDataY() + static_cast<ptrdiff_t>(row) * i420->strideY(),
-          source->dataY() + static_cast<ptrdiff_t>(row) * source->strideY(), VIDEO_WIDTH);
+        memcpy(targetPlanes[0].data + static_cast<ptrdiff_t>(row) * targetPlanes[0].rowBytes,
+          sourcePlanes[0].data + static_cast<ptrdiff_t>(row) * sourcePlanes[0].rowBytes,
+          VIDEO_WIDTH);
       }
-      for (int row = 0; row < source->chromaHeight(); ++row) {
-        memcpy(i420->mutableDataU() + static_cast<ptrdiff_t>(row) * i420->strideU(),
-          source->dataU() + static_cast<ptrdiff_t>(row) * source->strideU(), source->chromaWidth());
-        memcpy(i420->mutableDataV() + static_cast<ptrdiff_t>(row) * i420->strideV(),
-          source->dataV() + static_cast<ptrdiff_t>(row) * source->strideV(), source->chromaWidth());
+      for (int row = 0; row < (VIDEO_HEIGHT + 1) / 2; ++row) {
+        memcpy(targetPlanes[1].data + static_cast<ptrdiff_t>(row) * targetPlanes[1].rowBytes,
+          sourcePlanes[1].data + static_cast<ptrdiff_t>(row) * sourcePlanes[1].rowBytes,
+          (VIDEO_WIDTH + 1) / 2);
+        memcpy(targetPlanes[2].data + static_cast<ptrdiff_t>(row) * targetPlanes[2].rowBytes,
+          sourcePlanes[2].data + static_cast<ptrdiff_t>(row) * sourcePlanes[2].rowBytes,
+          (VIDEO_WIDTH + 1) / 2);
       }
-    } else {
-      auto nv12 = input->asNV12PixelBuffer();
+    } else if (format == PixelFormat::kFormatNV12 && targetCount >= 2) {
       for (int row = 0; row < VIDEO_HEIGHT; ++row) {
-        memcpy(nv12->mutableDataY() + static_cast<ptrdiff_t>(row) * nv12->strideY(),
-          source->dataY() + static_cast<ptrdiff_t>(row) * source->strideY(), VIDEO_WIDTH);
+        memcpy(targetPlanes[0].data + static_cast<ptrdiff_t>(row) * targetPlanes[0].rowBytes,
+          sourcePlanes[0].data + static_cast<ptrdiff_t>(row) * sourcePlanes[0].rowBytes,
+          VIDEO_WIDTH);
       }
-      for (int row = 0; row < source->chromaHeight(); ++row) {
-        const auto* u = source->dataU() + static_cast<ptrdiff_t>(row) * source->strideU();
-        const auto* v = source->dataV() + static_cast<ptrdiff_t>(row) * source->strideV();
-        auto* uv = nv12->mutableDataUV() + static_cast<ptrdiff_t>(row) * nv12->strideUV();
-        for (int column = 0; column < source->chromaWidth(); ++column) {
+      for (int row = 0; row < (VIDEO_HEIGHT + 1) / 2; ++row) {
+        const auto* u = sourcePlanes[1].data + static_cast<ptrdiff_t>(row) * sourcePlanes[1].rowBytes;
+        const auto* v = sourcePlanes[2].data + static_cast<ptrdiff_t>(row) * sourcePlanes[2].rowBytes;
+        auto* uv = targetPlanes[1].data + static_cast<ptrdiff_t>(row) * targetPlanes[1].rowBytes;
+        for (int column = 0; column < (VIDEO_WIDTH + 1) / 2; ++column) {
           uv[column * 2] = u[column];
           uv[column * 2 + 1] = v[column];
         }
       }
+    } else {
+      return false;
     }
 
-    input->timeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
+    input->setTimeUs(static_cast<int64_t>(index) * Definitions::kMicrosPerSecond / VIDEO_FRAME_RATE);
     encoder.queueInputBuffer(input);
     drain();
   }

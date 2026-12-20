@@ -242,7 +242,7 @@ public:
 /**
  * Base class for decoding video.
  */
-class VideoDecoder : public AVMediaDecoder<AVPixelBuffer> {
+class VideoDecoder : public AVMediaDecoder<PixelBuffer> {
 public:
   ~VideoDecoder() override;
 
@@ -292,7 +292,7 @@ public:
 /**
  * Base class for encoding video frame or surface.
  */
-class VideoEncoder : public AVMediaEncoder<AVPixelBuffer> {
+class VideoEncoder : public AVMediaEncoder<PixelBuffer> {
 public:
   ~VideoEncoder() override;
 

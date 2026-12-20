@@ -108,17 +108,14 @@ void FfmpegVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputB
   decoder->queueInputBuffer(std::move(inputBuffer));
 }
 
-std::shared_ptr<AVPixelBuffer> FfmpegVideoDecoder::dequeueOutputBuffer() {
+std::shared_ptr<PixelBuffer> FfmpegVideoDecoder::dequeueOutputBuffer() {
   return decoder->dequeueOutputBuffer();
 }
 
-void FfmpegVideoDecoder::releaseOutputBuffer(const std::shared_ptr<AVPixelBuffer> &frameBuffer, bool render) {
-  if (render) {
-    // TODO render video ???
-  }
-  if (frameBuffer) {
-    frameBuffer->release();
-  }
+void FfmpegVideoDecoder::releaseOutputBuffer(const std::shared_ptr<PixelBuffer> &frameBuffer, bool render) {
+  static_cast<void>(frameBuffer);
+  static_cast<void>(render);
+  // The frame's storage is released by RAII when the last shared_ptr is dropped.
 }
 
 void FfmpegVideoDecoder::signalEndOfInputStream() {
