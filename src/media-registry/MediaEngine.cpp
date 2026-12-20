@@ -33,14 +33,18 @@ MediaEngine &MediaEngine::getInstance() {
 }
 
 void MediaEngine::prepareDefaultFactory() {
+  // Two decode threads (for example the two lanes of a transition) can call getInstance() before
+  // anything has initialized the registry. Marking it prepared before the factories are assigned
+  // let the second thread through to a null videoCodecFactory.
+  const std::lock_guard<std::mutex> lock(factoryMutex);
   if (prepared) {
     return;
   }
-  prepared = true;
   registerAudioCodecFactory(std::make_unique<FrameworkAudioCodecFactory>());
   registerExtractorFactory(std::make_unique<FrameworkExtractorFactory>());
   registerMuxerFactory(std::make_unique<FrameworkMuxerFactory>());
   registerVideoCodecFactory(std::make_unique<FrameworkVideoCodecFactory>());
+  prepared = true;
 }
 
 void MediaEngine::registerAudioCodecFactory(std::unique_ptr<AudioCodecFactory> factory) {
