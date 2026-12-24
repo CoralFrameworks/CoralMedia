@@ -968,9 +968,12 @@ std::shared_ptr<PixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
     drainAsynchronousFrames();
     return takePendingFrame();
   }
-  if (mOutstandingOutputCount->load() != 0) {
-    // The caller still renders a frame of the stream which ended, and the end of the stream must not
-    // overtake it.
+  if (mOutstandingOutputCount->load() != 0 && mHardwareSurface == nullptr) {
+    // A CPU consumer may still be reading frames of the stream that just ended; do not let the
+    // end-of-stream buffer overtake them. A hardware-surface consumer (e.g. the zero-copy IOSurface
+    // input node) intentionally retains the last surface until a replacement arrives, so waiting
+    // for it would never finish: its reader only ever holds one time range, so delivering EOS now
+    // is safe and the still-queued frames are drained before the reader reports completed.
     return nullptr;
   }
   if (mOutputEndOfStream) {
