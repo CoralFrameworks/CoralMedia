@@ -59,10 +59,12 @@ constexpr size_t MAX_PENDING_FRAMES_FOR_INPUT = 16;
  * The number of decoded frames the caller may hold at once.
  *
  * The session reorders its output against the input it holds, and a caller which is given more frames
- * than it can display drops them; feeding the decoder further while four are still out keeps the
- * reordering bounded without starving the pipeline.
+ * than it can display drops them; feeding the decoder further while eight are still out keeps the
+ * reordering bounded without starving the pipeline. The Apple IOSurface source keeps one lookahead
+ * frame and its input node retains the current surface plus the in-flight predecessor: with four
+ * slots the source had to discard an already-decoded lookahead, which made sequential reads stale.
  */
-constexpr int MAX_OUTSTANDING_FRAMES = 4;
+constexpr int MAX_OUTSTANDING_FRAMES = 8;
 
 /** The frame rate a sample without a presentation time is spaced with when the track has none. */
 constexpr int DEFAULT_FRAME_RATE = 30;
@@ -968,9 +970,12 @@ std::shared_ptr<PixelBuffer> DarwinVideoDecoder::dequeueOutputBuffer() {
     drainAsynchronousFrames();
     return takePendingFrame();
   }
-  if (mOutstandingOutputCount->load() != 0) {
-    // The caller still renders a frame of the stream which ended, and the end of the stream must not
-    // overtake it.
+  if (mOutstandingOutputCount->load() != 0 && mHardwareSurface == nullptr) {
+    // A CPU consumer may still be reading frames of the stream that just ended; do not let the
+    // end-of-stream buffer overtake them. A hardware-surface consumer (e.g. the zero-copy IOSurface
+    // input node) intentionally retains the last surface until a replacement arrives, so waiting
+    // for it would never finish: its reader only ever holds one time range, so delivering EOS now
+    // is safe and the still-queued frames are drained before the reader reports completed.
     return nullptr;
   }
   if (mOutputEndOfStream) {
