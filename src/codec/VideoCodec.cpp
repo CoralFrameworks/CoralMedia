@@ -43,7 +43,7 @@
 
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 
 #include "linux/LinuxPlatformCodec.h"
 
@@ -104,7 +104,7 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
       return true;
     }
 #endif
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     if (linux_platform::isVideoCodecSupported(codecType, true)) {
       return true;
     }
@@ -132,7 +132,7 @@ bool VideoCodecFactoryImpl::isSupportedCodec(const VideoCodecType codecType, boo
       return true;
     }
 #endif
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     if (linux_platform::isVideoCodecSupported(codecType, false)) {
       return true;
     }
@@ -201,7 +201,7 @@ VideoCodecFactoryImpl::createVideoDecoder(const VideoCodecType codecType,
   return std::make_unique<WmfVideoDecoder>();
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   return linux_platform::createVideoDecoder(codecType, manufacturer, secure);
 #endif
 
@@ -255,7 +255,7 @@ VideoCodecFactoryImpl::createVideoEncoder(const VideoCodecType codecType, const 
   return std::make_unique<WmfVideoEncoder>(codecType);
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   return linux_platform::createVideoEncoder(codecType, manufacturer, surfaceHolder);
 #endif
 

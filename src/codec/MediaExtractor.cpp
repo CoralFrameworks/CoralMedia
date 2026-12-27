@@ -35,7 +35,7 @@
 
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 
 #include "linux/LinuxPlatformCodec.h"
 
@@ -157,7 +157,7 @@ BuiltinExtractorFactory::createPlatformExtractor(const std::string& url) {
   // the AVFoundation asset reader based extractor
   return DarwinMediaExtractor::createWithUrl(url);
 
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
 
   // Linux has no OS demuxer: FFmpeg is the platform extractor.
   return linux_platform::createExtractor(url, true);
@@ -194,7 +194,7 @@ BuiltinExtractorFactory::createInputExtractor(const std::string& url) {
   // WmfExtractorByteStream, so the extractor reads the media the reader owns.
   return WmfMediaExtractor::createForInput(url);
 
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
 
   // The FFmpeg extractor can read the media of the reader, over the input it is given.
   return linux_platform::createInputExtractor(url);

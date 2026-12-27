@@ -43,7 +43,7 @@
 
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 
 #include "linux/LinuxPlatformCodec.h"
 
@@ -99,7 +99,7 @@ bool AudioCodecFactoryImpl::isSupportedCodec(const AudioFormatType codecType, bo
       return true;
     }
 #endif
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     if (linux_platform::isAudioCodecSupported(codecType, true)) {
       return true;
     }
@@ -125,7 +125,7 @@ bool AudioCodecFactoryImpl::isSupportedCodec(const AudioFormatType codecType, bo
       return true;
     }
 #endif
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     if (linux_platform::isAudioCodecSupported(codecType, false)) {
       return true;
     }
@@ -162,7 +162,7 @@ AudioCodecFactoryImpl::createDecoder(const std::string& mimeType, bool outputFlo
   }
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   if (isSupportedCodec(MediaUtils::convertToAudioFormatType(mimeType), true)) {
     return linux_platform::createAudioDecoder(mimeType, outputFloat);
   }
@@ -204,7 +204,7 @@ AudioCodecFactoryImpl::createEncoder(const AudioFormatType codecType, const Code
   return std::make_unique<WmfAudioEncoder>(codecType);
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   return linux_platform::createAudioEncoder(codecType, manufacturer);
 #endif
 

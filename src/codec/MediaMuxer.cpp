@@ -35,7 +35,7 @@
 
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 
 #include "linux/LinuxPlatformCodec.h"
 
@@ -73,7 +73,7 @@ bool BuiltinMuxerFactory::isSupportMuxerFormat(MuxerFormat muxerFormat) {
     return true;
   }
 #endif
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   if (auto factory = linux_platform::createMuxerFactory()) {
     if (factory->isSupportMuxerFormat(muxerFormat)) {
       return true;
@@ -99,7 +99,7 @@ std::unique_ptr<AVMediaMuxer> BuiltinMuxerFactory::createMuxer() {
   return std::make_unique<DarwinMediaMuxer>();
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   if (auto factory = linux_platform::createMuxerFactory()) {
     return factory->createMuxer();
   }

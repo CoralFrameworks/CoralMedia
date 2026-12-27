@@ -32,7 +32,7 @@
 #include "darwin/DarwinAudioFileReader.h"
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include "linux/LinuxPlatformCodec.h"
 #endif
 
@@ -66,7 +66,7 @@ AudioFileReader::CreateWithUrl(const std::string& inputUrl) {
   }
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   if (reader == nullptr) {
     reader = linux_platform::createAudioFileReader(inputUrl);
   }
