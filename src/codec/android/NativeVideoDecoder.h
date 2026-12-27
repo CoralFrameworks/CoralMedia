@@ -187,6 +187,10 @@ private:
 
   std::shared_ptr<PixelBuffer>
   dequeueAvailableOutputBuffer(const PixelFormat &formatType);
+  [[nodiscard]] bool isAtLeastOutputStartTimeUs(const int64_t timeUs) const {
+    return outputStartTimeUs == Definitions::kTimeUnset || timeUs >= outputStartTimeUs;
+  }
+
 };
 
 } // namespace coral

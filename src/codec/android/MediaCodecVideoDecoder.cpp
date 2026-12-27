@@ -295,10 +295,10 @@ std::shared_ptr<PixelBuffer> MediaCodecVideoDecoder::dequeueOutputBuffer() {
 void MediaCodecVideoDecoder::signalEndOfInputStream() {
   auto buffer = dequeueInputBuffer();
   if (buffer != nullptr) {
-    buffer->setFlags(PixelBufferFlags::EndOfStream);
-    buffer->setTimeUs(0);
-    buffer->setDurationUs(0);
-    buffer->setSkippedOutputBufferCount(0);
+    buffer->setFlags(AVBuffer::kEndOfStream);
+    buffer->timeUs(0);
+    buffer->durationUs(0);
+    buffer->skippedOutputBufferCount = 0;
     queueInputBuffer(buffer);
   } else {
     mInputEof = true;
