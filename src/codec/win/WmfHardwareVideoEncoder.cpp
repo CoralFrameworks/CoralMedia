@@ -18,6 +18,7 @@
 
 #include "WmfMediaUtils.h"
 
+#include <coral/codec/HardwareVideo.h>
 #include <coral/codec/MediaCodecFactory.h>
 #include <coral/media/Definitions.h>
 #include <coral/media/PixelBufferD3D11.h>

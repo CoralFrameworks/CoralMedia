@@ -22,6 +22,7 @@
 #include "WmfVideoDecoder.h"
 
 #include <coral/media/CryptoDecryptor.h>
+#include <coral/media/PixelBufferD3D11.h>
 #include <coral/media/Utilities.h>
 #include <minilog/log.h>
 
