@@ -171,8 +171,13 @@ void FfmpegAudioEncoder::recycleBuffer(std::shared_ptr<AVSampleBuffer> inputBuff
 
 void FfmpegAudioEncoder::recycleBuffer(std::shared_ptr<AVPacketBuffer> packetBuffer) {
   std::unique_lock<std::mutex> lock(pending_lock_);
+  if (packetBuffer == nullptr) {
+    return;
+  }
   packetBuffer->clear();
-  availableOutputBuffers[availableOutputBufferCount++] = std::move(packetBuffer);
+  if (availableOutputBufferCount < static_cast<int>(availableOutputBuffers.size())) {
+    availableOutputBuffers[availableOutputBufferCount++] = std::move(packetBuffer);
+  }
   maybeNotifyProcessLoop();
 }
 

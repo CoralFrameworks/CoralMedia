@@ -672,12 +672,17 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
   }
   const int width = targetInfo.width;
   const int height = targetInfo.height;
+  // A rotated or scaled track can request a presentation size that differs from the decoded
+  // picture (a 1280x720 stream with a 90 degree display matrix is read as 720x1280). The direct
+  // plane copies below are only valid when both sizes match; otherwise libyuv reads past the
+  // source chroma planes. Let the scale path handle the size change (and any pixel conversion).
+  const bool sameSize = mCacheFrame->width == width && mCacheFrame->height == height;
   const auto sourceFormat = static_cast<AVPixelFormat>(mCacheFrame->format);
   bool copied = false;
-  if (sourceFormat == AV_PIX_FMT_P010LE && frameType == PixelFormat::kFormatP010 &&
+  if (sameSize && sourceFormat == AV_PIX_FMT_P010LE && frameType == PixelFormat::kFormatP010 &&
       planeCount >= 2) {
     copied = copyP010Frame(mCacheFrame.get(), planes, planeCount);
-  } else if (sourceFormat == AV_PIX_FMT_YUV420P10LE && frameType == PixelFormat::kFormatP010 &&
+  } else if (sameSize && sourceFormat == AV_PIX_FMT_YUV420P10LE && frameType == PixelFormat::kFormatP010 &&
              planeCount >= 2) {
     copied = libyuv::I010ToP010(
       reinterpret_cast<const uint16_t*>(mCacheFrame->data[0]), mCacheFrame->linesize[0] / 2,
@@ -686,7 +691,7 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
       reinterpret_cast<uint16_t*>(planes[0].data), planes[0].rowBytes / 2,
       reinterpret_cast<uint16_t*>(planes[1].data), planes[1].rowBytes / 2,
       width, height) == 0;
-  } else if (sourceFormat == AV_PIX_FMT_NV12 && frameType == PixelFormat::kFormatNV12 &&
+  } else if (sameSize && sourceFormat == AV_PIX_FMT_NV12 && frameType == PixelFormat::kFormatNV12 &&
              planeCount >= 2) {
     const auto lumaBytes = std::min(static_cast<size_t>(width), static_cast<size_t>(planes[0].rowBytes));
     const auto chromaBytes = std::min(static_cast<size_t>((width + 1) / 2) * 2,
@@ -705,18 +710,18 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
           chromaBytes);
       }
     }
-  } else if (sourceFormat == AV_PIX_FMT_NV12 && frameType == PixelFormat::kFormatI420 &&
+  } else if (sameSize && sourceFormat == AV_PIX_FMT_NV12 && frameType == PixelFormat::kFormatI420 &&
              planeCount >= 3) {
     copied = libyuv::NV12ToI420(mCacheFrame->data[0], mCacheFrame->linesize[0],
       mCacheFrame->data[1], mCacheFrame->linesize[1], planes[0].data, planes[0].rowBytes,
       planes[1].data, planes[1].rowBytes, planes[2].data, planes[2].rowBytes, width, height) == 0;
-  } else if (sourceFormat == AV_PIX_FMT_YUV420P && frameType == PixelFormat::kFormatNV12 &&
+  } else if (sameSize && sourceFormat == AV_PIX_FMT_YUV420P && frameType == PixelFormat::kFormatNV12 &&
              planeCount >= 2) {
     copied = libyuv::I420ToNV12(mCacheFrame->data[0], mCacheFrame->linesize[0],
       mCacheFrame->data[1], mCacheFrame->linesize[1], mCacheFrame->data[2],
       mCacheFrame->linesize[2], planes[0].data, planes[0].rowBytes, planes[1].data,
       planes[1].rowBytes, width, height) == 0;
-  } else if (sourceFormat == AV_PIX_FMT_YUV420P && frameType == PixelFormat::kFormatI420 &&
+  } else if (sameSize && sourceFormat == AV_PIX_FMT_YUV420P && frameType == PixelFormat::kFormatI420 &&
              planeCount >= 3) {
     copied = libyuv::I420Copy(mCacheFrame->data[0], mCacheFrame->linesize[0],
       mCacheFrame->data[1], mCacheFrame->linesize[1], mCacheFrame->data[2],
@@ -754,7 +759,7 @@ int SimpleVideoDecoder::decodePacket(AVPacket *inputPacket, const std::shared_pt
       av_frame_unref(mCacheFrame.get());
       return CODEC_ERROR_INVALID_DATA;
     }
-    sws_scale(pSwsContext.get(), mCacheFrame->data, mCacheFrame->linesize, 0, height,
+    sws_scale(pSwsContext.get(), mCacheFrame->data, mCacheFrame->linesize, 0, mCacheFrame->height,
       cacheFrame->data, cacheFrame->linesize);
     if (targetP010) {
       copied = copyP010Frame(cacheFrame, planes, planeCount);
