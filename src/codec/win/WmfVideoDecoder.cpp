@@ -46,7 +46,13 @@ constexpr size_t MAX_PENDING_FRAMES = 8;
 
 /** The number of input samples the transform may accept before it has to produce a frame. */
 constexpr int MAX_INPUTS_AHEAD = 32;
-constexpr int MAX_OUTSTANDING_FRAMES = 4;
+// A caller may legitimately keep decoded frames alive for its own lookahead/cache: the render
+// source provider keeps a four-frame decoded-frame cache plus one lookahead frame, and the reader
+// can queue the frames it decoded ahead of them. The old limit of four let those holders consume
+// every slot, after which dequeueOutputBuffer() refused to produce another frame forever. Match
+// the other platform decoders (Darwin uses 8, D3D11VA uses 6) so frames held by the consumer never
+// starve the decoder itself.
+constexpr int MAX_OUTSTANDING_FRAMES = 8;
 
 /**
  * Whether the codec private data is an Annex B byte stream rather than a length prefixed one.
