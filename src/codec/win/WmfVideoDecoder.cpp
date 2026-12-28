@@ -506,6 +506,7 @@ void WmfVideoDecoder::start() {
   mInputsSinceOutput = 0;
   *mOutstandingOutputCount = 0;
   mSequenceHeaderPrepended = false;
+  mNeedsFirstInput = true;
   mTransform.notifyStartOfStream();
 }
 
@@ -526,6 +527,7 @@ void WmfVideoDecoder::flush() {
   mInputEndOfStream = false;
   mOutputEndOfStream = false;
   mDrainRequested = false;
+  mNeedsFirstInput = true;
   mInputsSinceOutput = 0;
   *mOutstandingOutputCount = 0;
   mSequenceHeaderPrepended = false;
@@ -541,6 +543,7 @@ void WmfVideoDecoder::release() {
   mInputEndOfStream = true;
   mOutputEndOfStream = true;
   mConfigured = false;
+  mNeedsFirstInput = true;
   mInputsSinceOutput = 0;
   *mOutstandingOutputCount = 0;
   mSequenceHeaderPrepended = false;
@@ -623,6 +626,7 @@ void WmfVideoDecoder::queueSecureInputBuffer(
   Microsoft::WRL::ComPtr<IMFSample> clearSample;
   while (mDecrypterTransform.processOutput(clearSample) == S_OK && clearSample != nullptr) {
     const HRESULT decoded = mTransform.processInput(clearSample.Get());
+    mNeedsFirstInput = false;
     if (FAILED(decoded)) {
       WmfMediaUtils::handleHresult(nullptr, decoded,
           "the video decoder rejected a decrypted sample");
@@ -645,6 +649,7 @@ void WmfVideoDecoder::queueInputBuffer(std::shared_ptr<AVPacketBuffer> inputBuff
   if (size == 0) {
     return;
   }
+  mNeedsFirstInput = false;
 
   const uint8_t* data = inputBuffer->array();
   auto sampleSize = size;
@@ -773,6 +778,11 @@ std::shared_ptr<PixelBuffer> WmfVideoDecoder::dequeueDecodedFrame() {
   }
 
   const auto inputsPushed = pushInputSamples();
+  if (mNeedsFirstInput && !mInputEndOfStream) {
+    // Drain only once the caller has queued an input: a transform that announces its output type
+    // before any input can otherwise consume the input credit without producing a frame.
+    return nullptr;
+  }
 
   while (true) {
     // The video decoders of the platform must not be polled while the output is not ready, the
@@ -802,6 +812,10 @@ std::shared_ptr<PixelBuffer> WmfVideoDecoder::dequeueDecodedFrame() {
         release();
         return nullptr;
       }
+      // A stream change can consume the input credit of the old output configuration: the transform
+      // returns NEED_MORE_INPUT after it and may need another sample before it produces a frame.
+      // Without fresh credit the input bound stops feeding while the transform waits for input.
+      mInputsSinceOutput = 0;
       continue;
     }
     if (result == MF_E_TRANSFORM_NEED_MORE_INPUT) {

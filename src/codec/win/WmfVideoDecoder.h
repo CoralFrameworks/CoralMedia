@@ -156,6 +156,16 @@ private:
   Microsoft::WRL::ComPtr<IMFMediaType> mInputMediaType;
   bool mInputDequeued = false;
   bool mInputEndOfStream = false;
+  /**
+   * True from start/flush until the decoder first receives an input sample.
+   *
+   * A Media Foundation H.264 decoder can announce its output type (a stream change) before any
+   * input was queued. Renegotiating there leaves the decoder taking inputs without producing the
+   * first frame, and the input bound below then stalls the stream. The decode thread feeds the
+   * first sample before polling for output; later polls still legitimately drain the frames the
+   * transform buffered from earlier inputs.
+   */
+  bool mNeedsFirstInput = true;
   bool mOutputEndOfStream = false;
   bool mDrainRequested = false;
 
