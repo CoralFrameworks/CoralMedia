@@ -106,7 +106,13 @@ private:
 
   std::shared_ptr<AVPacketBuffer> dequeueAvailableOutputBuffer() {
     std::unique_lock<std::mutex> lock(pending_lock_);
-    return availableOutputBuffers[--availableOutputBufferCount];
+    if (availableOutputBufferCount > 0) {
+      return availableOutputBuffers[--availableOutputBufferCount];
+    }
+    // One input buffer can encode several frames (the encoder frame size is smaller than an input
+    // buffer, and an end-of-stream drain can produce a whole run of them), while canProcessBuffer()
+    // guarantees only one output buffer. Allocate past the pool instead of indexing below zero.
+    return std::make_shared<AVPacketBuffer>(this, MediaType::kMediaTypeAudio);
   }
 
   void queueOutputBuffer(std::shared_ptr<AVPacketBuffer> outputBuffer) {
