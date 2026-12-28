@@ -131,6 +131,12 @@ FfmpegVideoEncoder::~FfmpegVideoEncoder() {
 bool FfmpegVideoEncoder::configure(const std::shared_ptr<MediaFormat> &format,
   const std::shared_ptr<VideoSurface> &surface) {
   mediaFormat = format;
+  // Callers that do not name an input layout (a plain video format created from the mime type and
+  // size) expect the portable encoder input layout. The FFmpeg software encoders consume I420 and
+  // convert it to their codec's native format internally.
+  if (mediaFormat != nullptr && mediaFormat->getPixelFormat() == PixelFormat::kFormatInvalid) {
+    mediaFormat->setPixelFormat(PixelFormat::kFormatI420);
+  }
   auto result = initEncoder();
   if (result) {
     running = false;
@@ -339,7 +345,9 @@ bool FfmpegVideoEncoder::initEncoder() {
 
   auto inputPixelFormat = FfmpegUtils::convertToAVPixelFormat(mediaFormat->getPixelFormat());
   if (inputPixelFormat == AV_PIX_FMT_NONE) {
-    MINILOG_ERROR("Failed to find pixel format: {}", av_get_pix_fmt_name(inputPixelFormat));
+    const char* const pixelFormatName = av_get_pix_fmt_name(inputPixelFormat);
+    MINILOG_ERROR("Failed to find pixel format: {}",
+      pixelFormatName != nullptr ? pixelFormatName : "none");
     return false;
   }
 
